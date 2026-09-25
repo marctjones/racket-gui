@@ -46,6 +46,7 @@
       (pump-events)
       (loop (add1 n))))
   (check-regexp-match #rx"\n42\n> $" (send ints get-text))
+  (skia-screenshot w "DrRacket after Run and REPL")
   ;; the menu bar is drawn in the window
   (define before (skia-snapshot w))
   (skia-click w 20 15)

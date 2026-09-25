@@ -26,6 +26,7 @@
          skia-type
          skia-wheel
          skia-close
+         skia-screenshot
          skia-resize
          skia-snapshot
          skia-save-png
@@ -125,8 +126,23 @@
 
 ;; the user clicks the window's close box
 (define (skia-close w)
+  (skia-screenshot w)
   (send w inject (ev 'close 0 0))
   (pump-events))
+
+;; PLT_SKIA_TEST_SHOTS=<dir> with the GTK host under a Wayland compositor that grim can
+;; capture (sway): saves the screen as <dir>/<n>-<window title>.png; called before a
+;; window is closed, so each program driven by the tests leaves a picture of its state
+(define shot-count 0)
+(define (skia-screenshot w [name #f])
+  (define dir (getenv "PLT_SKIA_TEST_SHOTS"))
+  (when (and dir (eq? host-kind 'gtk) (find-executable-path "grim"))
+    (pump-events)
+    (sleep 0.1) ; the compositor shows the last frame
+    (set! shot-count (add1 shot-count))
+    (define file (build-path dir (format "~a-~a.png" shot-count
+                                         (regexp-replace* #rx"[^A-Za-z0-9_-]+" (or name (send w get-title)) "_"))))
+    (void ((dynamic-require 'racket/system 'system*) (find-executable-path "grim") (path->string file)))))
 
 (define (skia-resize w nw nh)
   (send w set-client-size nw nh)
