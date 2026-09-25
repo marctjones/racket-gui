@@ -55,7 +55,7 @@ racket/gui (mred/private/*.rkt, wxme)          unchanged
                  presents it through the host, dispatches input (hover, mouse
                  capture, popups; keyboard focus is in the frame)
     gpu.rkt      GPU window surfaces: when to use them; racket/draw's GPU API
-    metal-cocoa.rkt  macOS: the Metal device/context and a CAMetalLayer per window
+    metal-cocoa.rkt  macOS: the Metal device/context; per window, GPU presentation
     frame.rkt dialog.rkt panel.rkt group-panel.rkt tab-panel.rkt canvas.rkt
     dc.rkt (backing-dc% over a bitmap) item.rkt button.rkt check-box.rkt
     radio-box.rkt choice.rkt list-box.rkt message.rkt slider.rkt gauge.rkt
@@ -100,11 +100,13 @@ racket/gui (mred/private/*.rkt, wxme)          unchanged
   bitmap is a Skia GPU surface on Metal (racket/draw's `unsafe/skia-gpu.rkt`
   `gpu-bitmap%`), made by the host (`make-frame-bitmap`); the surface renders
   into it exactly as into a CPU bitmap (same dirty rectangles, same
-  `bitmap-dc%`), and the host copies it, on the GPU, into the next drawable of
-  the window's `CAMetalLayer`. The frame stays a retained offscreen surface
-  (rather than drawing into the drawable) because drawables rotate (each would
-  need the dirty regions of the frames it missed), are not readable, and a full
-  GPU copy costs ~0.2 ms. Controls, text and editors are rasterized by the GPU;
+  `bitmap-dc%`), and the host copies it to the screen on the GPU: on macOS the
+  dirty rectangles into two alternating IOSurface-backed Metal textures shown as
+  the layer's contents (as the CPU path does with IOSurfaces), on iOS the whole
+  frame into the `CAMetalLayer`'s next drawable. The frame stays a retained
+  offscreen surface (rather than drawing into a drawable) because drawables
+  rotate (each would need the dirty regions of the frames it missed) and are not
+  readable. Controls, text and editors are rasterized by the GPU;
   canvases keep CPU backing bitmaps (programs read and write them), and only
   the part of a canvas inside the dirty rectangle is uploaded. Everything that
   reads a frame's pixels (tests, snapshots, `get-argb-pixels`) is an explicit
@@ -112,7 +114,8 @@ racket/gui (mred/private/*.rkt, wxme)          unchanged
   `call-with-gpu-bitmap-clip`, which keeps the 2-pixel ring around the
   rectangle unchanged (Ganesh skips ordinary clips around rounded-rectangle
   fills whose anti-aliasing reaches a pixel outside them; repeated repaints of
-  a control would otherwise darken the pixels at its corners). **Frame pacing**:
+  a control would otherwise darken the pixels at its corners). **Frame pacing**
+  (iOS, and macOS with `PLT_SKIA_METAL_PRESENT=drawable`):
   Core Animation takes at most one drawable per display refresh, and a blocked
   `nextDrawable` blocks the OS thread, i.e. every Racket thread; so the host
   reports `present-delay` and the render thread sleeps (a Racket sleep) until
@@ -192,13 +195,19 @@ does), because AppKit may run its live-resize loop inside it; on each
 `windowDidResize:` of a live resize the surface runs the eventspace's queued
 work (resize, layout, repaints) with `constrained-reply` and presents, so the
 content follows the resize. Each window is an NSWindow whose content
-view is a flipped NSView. With GPU window surfaces the view hosts a
-`CAMetalLayer` (BGRA8, opaque, 3 drawables, display sync off: windowed Core
-Animation compositing does not tear, and with sync on each present waited for a
-refresh) and `present` copies the GPU frame into its next drawable (with
-`presentsWithTransaction` and a synchronous GPU flush during a live resize, so
-the content stays in step with the window); otherwise the view is layer-backed
-and the frame is shown through IOSurfaces as described above. A small application menu (Hide, Quit)
+view is a flipped, layer-backed NSView whose layer shows one of two IOSurfaces.
+With GPU window surfaces (`metal-cocoa.rkt`, default presentation
+`PLT_SKIA_METAL_PRESENT=iosurface`) the IOSurfaces are also Metal textures
+(Skia render targets): `present` copies the dirty rectangles of the GPU frame
+(plus what the other surface missed) into the one not on screen, waits for the
+GPU (Core Animation reads the IOSurface when it composites; ~0.5-1.2 ms), and
+makes it the layer's contents. `PLT_SKIA_METAL_PRESENT=drawable` instead hosts
+a `CAMetalLayer` (BGRA8, opaque, 3 drawables, display sync off) and copies the
+whole frame into its next drawable, with frame pacing and, during a live
+resize, `presentsWithTransaction`; measured worse for fast input (keys that
+come faster than the display wait for a refresh: typing input→present p50 16
+ms vs 2-4 ms). Without GPU surfaces the CPU frame's dirty rows are copied into
+the IOSurfaces as described above. A small application menu (Hide, Quit)
 is installed; the program's menus are in its windows.
 
 ### iOS host (GPU)
@@ -371,6 +380,75 @@ check boxes, a choice, a 50-item list box, a canvas painting 1500 rectangles +
 | canvas `refresh-now`, per frame | 25.9-31.5 | 24.1-28.6 | **15.7-17.1** |
 | `text%` insert 2000 chars (yield every 50) | 232-291 | 693-856 | **216-247** |
 | 30 `resize`s with relayout | 4.8-6.0 | 3.8-3.9 | 3.9-4.6 |
+
+### GPU window surfaces vs CPU frames (issue #4)
+
+Measured 2026-09-25 on the M5 (macOS 26, one 60 Hz display; `metrics-harness.rkt
+--runs 3 --backends skia,skia-cpu --drracket --skia-metrics DIR`, skia runs
+with `PLT_SKIA_NO_ACTIVATE=1`; **skia** = GPU frames presented through IOSurface
+textures, **skia-cpu** = `PLT_SKIA_GPU=0`, the CPU path above). Harness medians
+of per-run percentiles; the `PLT_SKIA_METRICS` rows are p50 / p95 / p99 of the
+3 runs pooled per run and given as the range over runs.
+
+| metric (ms unless noted) | GPU | CPU |
+|---|---|---|
+| typing (fast, 100 keys): input→paint p50 / p95 | 0.2 / 0.4 | 0.1 / 0.2 |
+| typing: input→idle p50 / p95 / p99 | 2.8 / 3.9 / 5.8 | 1.7 / 2.1 / 2.9 |
+| typing: 60 keys at once, until idle | 15.4 | 12.6 |
+| typing paced (a key per 80 ms): input→idle p50 / p95 | 5.4 / 8.7 | 2.2 / 8.1 |
+| scrolling (Page Down): input→idle p50 / p95 | 3.8 / 5.4 | 1.3 / 1.6 |
+| canvas animation (16 ms timer): frame interval p50 / p95 / p99; frames in 3 s | 17.1 / 17.9 / 19.9; 176 | 16.5 / 17.9 / 19.0; 180 |
+| animation (`PLT_SKIA_METRICS`): render+present p50 / p95; present p50 | 2.3-2.6 / 2.9-3.1; 1.2-1.4 | 2.0-2.1 / 2.4-2.5; 0.7 |
+| animation: process CPU per frame | 8.1-8.3 | 8.6 |
+| modal dialog: Return → dialog painted p50; Escape → closed p50 | 5.3; 1.4 | 13.8; 3.6 |
+| window resize → canvas painted p50 / p95 / p99 | 11.4 / 14.5 / 15.9 | 10.9 / 15.2 / 22.7 |
+| DrRacket: process start → main window | 16626 | 15676 |
+| DrRacket keystroke: input→present (`PLT_SKIA_METRICS`) p50 / p95 / p99 | 2.4-3.0 / 3.6-4.3 / 9.9-21.7 | 1.4-1.5 / 2.5-3.7 / 19.5-39.4 |
+| DrRacket keystroke → idle p50 / p95 / p99 | 2.6 / 3.9 / 21.3 | 1.6 / 3.5 / 39.6 |
+| DrRacket: process CPU per frame | 35.8-37.5 | 34.9-35.2 |
+| small program: peak RSS / physical footprint (MB) | 471 / 634 | 573 / 435 |
+| DrRacket: peak RSS / footprint (MB) | 715 / 770 | 694 / 642 |
+| guibench (3 runs): canvas `refresh-now` per frame; `text%` 2000 chars | 18.1-19.8; 228-266 | 18.6-24.1; 230-246 |
+
+Reading: on the Mac the GPU path is at parity, not a win. Rendering the
+widgets is dominated by the Racket-side work per drawing call (the shim's FFI
+calls cost the same whichever device rasterizes: 1500 rectangles 11.1 ms GPU vs
+11.3 ms CPU), and the frames are small partial repaints that the CPU
+rasterizes in well under a millisecond; the GPU path then adds a synchronous
+wait for the GPU at each present (~0.5-1.2 ms), which is the extra
+millisecond at p50 in typing and scrolling. The GPU path is faster where a
+lot of pixels change (dialog appearing: 5.3 vs 13.8 ms; resize and keystroke
+tails: DrRacket p99 10-22 vs 20-39 ms) and costs ~130-200 MB more physical
+footprint (GPU textures: frame, two IOSurfaces, Skia's resource cache, ~36 MB
+after typing). Presenting through a `CAMetalLayer` instead
+(`PLT_SKIA_METAL_PRESENT=drawable`) was measured first: without pacing,
+`nextDrawable` blocked ~14 ms per frame while typing (every Racket thread
+waited: input→idle 16.4 vs 3.3 ms CPU); with pacing nothing blocks but each
+key's frame waits for the next refresh (input→present p50 ~16 ms). Cold
+Metal start: the first frame compiles Skia's shaders (~250 ms on the first
+launch of a process, then from the OS's shader cache).
+
+**iOS** (the `racket-ipad` simulator, 834x1077 pt at 2x, on the same Mac, `RacketApps` from
+racket-mobile's app runner, 2 runs each, `PLT_SKIA_METRICS`; notepad = typing
+65 keys a key per 80 ms into a `text%`, bigbang = a 2htdp/universe animation):
+
+| metric (ms) | GPU frames | CPU frames (uploaded into the drawable) |
+|---|---|---|
+| notepad: input→present p50 / p95 | 8.7-9.4 / 23.6-24.5 | 11.8-15.6 / 25.9-27.2 |
+| notepad: render p50; present p50 / p95 | 4.7-4.9; 0.5 / 1.7-2.3 | 4.7-5.0; 2.1-2.4 / 3.6-4.1 |
+| notepad: slowest frame (render+present; the first frames) | 94-141 | 4991-5623 |
+| notepad: process CPU per frame | 53-63 | 97-103 |
+| notepad: main() → first frame | 3115-3824 | 4523-4554 |
+| bigbang: render+present p50; present p50 | 2.3-2.6; 0.4-0.6 | 2.6-2.7; 1.2 |
+| bigbang: frame interval p50 (a 50 ms tick); process CPU per frame | 53; 48-54 | 53-54; 102-121 |
+| bigbang: main() → first frame | 3051-3218 | 4276-4656 |
+| peak physical footprint (MB): notepad; bigbang | 1572-1583; 416-432 | 1704-1737; 403-404 |
+
+On iOS the GPU path is a clear win: the CPU path uploads the whole 1668x2154
+screen image into the drawable each frame (and makes a CGImage on the first),
+while GPU frames are composited texture to texture; CPU per frame halves, the
+first frame comes ~1.2 s sooner, and the multi-second first frames of the CPU
+path are gone.
 
 `--headed` runs the skia windows activated and key, exactly as the native
 backend's (which always activates itself); without it the skia runs set
