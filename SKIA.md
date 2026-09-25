@@ -16,8 +16,9 @@ it.
 `PLT_GUI_BACKEND=skia` is set when `racket/gui` is instantiated. Otherwise the
 native platform is used, unchanged.
 
-The host is chosen by `PLT_SKIA_HOST` (`cocoa`, `ios`, `headless`), else by OS:
-macOS uses `cocoa`, iOS `ios`, anything else `headless`.
+The host is chosen by `PLT_SKIA_HOST` (`cocoa`, `ios`, `gtk`, `headless`), else by OS:
+macOS uses `cocoa`, iOS `ios`, Linux (Unix) `gtk` when there is a display
+(`WAYLAND_DISPLAY` or `DISPLAY`), anything else `headless`.
 
 ```sh
 # a visible window on macOS
@@ -66,6 +67,7 @@ racket/gui (mred/private/*.rkt, wxme)          unchanged
     the-host.rkt       picks the host
     host-cocoa.rkt     macOS: NSApplication/NSWindow via ffi/unsafe/objc
     host-ios.rkt       iOS: over the UIKit shim in racket-mobile/ios-app/RacketHost.m
+    host-gtk.rkt       Linux: GTK 3 windows (Wayland or X11) as the window provider only
     host-headless.rkt  no OS; input is injected (testing.rkt)
 ```
 
@@ -231,6 +233,71 @@ transactions: the layer used to be configured on the helper thread in an
 implicit transaction that was never committed, and on a first launch after
 install (when the ~2.5 s shader warm-up keeps that thread alive until the
 layer is in the view tree) nothing from the layer reached the screen.
+
+### Linux host (GTK)
+
+`host-gtk.rkt` uses GTK 3 as the window provider only (Wayland or X11; on sway,
+GNOME, KDE, and X11 window managers alike): each top-level window is a plain
+decorated `GtkWindow` (the compositor's or GTK's decorations; dialogs get the
+dialog type hint, `'no-caption` windows are undecorated) holding one
+`GtkDrawingArea`. GTK draws nothing of the content. The event loop is
+`wx/gtk/queue.rkt`'s, reused unchanged (GLib's poll descriptors become
+Racket scheduler wake-ups; a pump thread runs `gtk_main_iteration` in atomic
+mode); since the skia windows are not wx/gtk widgets, its dispatcher hands every
+GdkEvent to `gtk_main_do_event`, and the host's signal handlers (atomic) only
+translate and call the surface's handler, which queues work into the
+eventspace. Key translation reuses the gtk platform's `map-key-code` and
+`get-alts` (keyvals, other-shift codes, Alt = `meta`). `wake!` is
+`g_main_context_wakeup`.
+
+* **Presentation (CPU raster, dirty rectangles).** `present` copies the dirty
+  rows of the frame bitmap (BGRA premultiplied, from Cairo or racket/draw's
+  Skia shim alike) into a libcairo image surface owned by the window and
+  queues a redraw of just those rectangles; the drawing area's `draw`
+  handler paints that surface with the `cairo_t` GTK gives it, which GTK has
+  clipped to the invalid region (libcairo is bound directly: under
+  `PLT_DRAW_BACKEND=skia` racket/draw's Cairo module is the Skia shim). GTK
+  then hands the window buffer to the compositor at its next frame-clock tick
+  (a Wayland `wl_shm` buffer, or the X server). The copy keeps the render
+  thread and GTK's paint apart: the surface keeps drawing into its bitmap
+  while GTK paints the previous frame later. A direct Wayland shm path would
+  avoid GTK's own buffer copy; not done (the measured present cost is below).
+* **Scale.** GTK 3's window scale is an integer (`notify::scale-factor` gives a
+  `'scale` event); the frame has that many pixels per logical pixel, so it is
+  painted 1:1. A compositor's fractional scale (sway `output * scale 1.5`)
+  gives GTK 3 scale 2 and the compositor downsamples, as for every GTK 3
+  application. `PLT_DISPLAY_BACKING_SCALE` (or GNOME's text-scaling-factor), as
+  read by the gtk platform, makes a Racket point that many logical pixels
+  (e.g. 1.25): the frame is then rendered at 1.25 x the window scale and still
+  painted without resampling.
+* **Input.** Button, motion (GDK's motion compression, then the surface's),
+  crossing (leave), scroll (discrete and smooth deltas), keys; keys first go
+  through a `GtkIMContext` (IBus, the Wayland text-input protocol, or GTK's
+  own compose / dead keys / Ctrl-Shift-U): a commit of one character for the
+  key being filtered is a key-down with that character, longer commits are
+  `'text` events, and the preedit string is `'marked` text (drawn by the
+  platform at the caret; the caret goes back with
+  `gtk_im_context_set_cursor_location` for the candidate window).
+* **Everything else.** Focus in/out (`'activate` / `'deactivate`), show/hide,
+  resize (the size is reported at once, as racket/gui lays out right away,
+  and corrected by the allocation GTK makes), move (only honoured on X11;
+  Wayland clients do not place windows), min/max size (geometry hints),
+  title, close box (`delete-event`), minimize/maximize/fullscreen and their
+  state (`window-state-event`), window opacity for dialog fades (X11 with a
+  compositing manager; not on Wayland), clipboard text and images
+  (asynchronous `gtk_clipboard_request_*`, images as PNG through a pixbuf),
+  standard cursors by CSS name and image cursors from pixbufs, files dropped
+  on a window (`text/uri-list`), monitor size and work area, bell, reduce
+  motion from `gtk-enable-animations`, `PLT_SKIA_METRICS`.
+  `PLT_SKIA_NO_ACTIVATE=1` makes windows not take the focus
+  (`accept-focus`/`focus-on-map` off).
+* **Tests on real windows.** `PLT_SKIA_TEST_HOST=gtk` runs the whole suite on
+  this host (the harness otherwise selects the headless one): the testing
+  hooks turn injected input into GdkEvents given to `gtk_main_do_event`, so
+  it takes GTK's own path (signals, input method, translation); a window
+  found by `find-skia-window` gets the focus, as a headless window has when
+  shown (a keyboard-less compositor never gives it). `PLT_SKIA_TEST_SHOTS=dir`
+  saves a screenshot (grim) before each window the tests close.
 
 ## Tests
 
