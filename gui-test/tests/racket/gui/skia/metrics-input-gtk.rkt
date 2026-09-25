@@ -67,7 +67,7 @@
             w))
      (when gl (g_list_free gl)))))
 
-;; the innermost visible GdkWindow of `gw` containing x, y (gw's coordinates): (values w x y)
+;; the innermost visible GdkWindow of `gw` containing x, y (gw's coordinates): (list w x y)
 (define (window-at gw x y)
   (define kids (let ([gl (gdk_window_get_children gw)])
                  (begin0 (reverse (glist->list gl)) ; topmost first
@@ -77,7 +77,7 @@
              (let-values ([(kx ky) (gdk_window_get_position k)])
                (and (<= kx x) (< x (+ kx (gdk_window_get_width k)))
                     (<= ky y) (< y (+ ky (gdk_window_get_height k)))
-                    (call-with-values (lambda () (window-at k (- x kx) (- y ky))) list)))))
+                    (window-at k (- x kx) (- y ky))))))
       (list gw x y)))
 
 (define GDK_KEY_PRESS 8) (define GDK_KEY_RELEASE 9)
