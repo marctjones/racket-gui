@@ -334,7 +334,8 @@ own event loops can be driven.
 | live-ime-test | macOS, `PLT_SKIA_LIVE=1` only: the view's NSTextInputClient (marked text, commit, candidate-window rectangle) and a dead key (Option-e, e -> é) with real key events |
 | live-dnd-test | macOS, `PLT_SKIA_LIVE=1` only: a file dropped on the view (dragging info on a private pasteboard) reaches the canvas's `on-drop-file` |
 | live-resize-test | macOS, `PLT_SKIA_LIVE=1` only: a resize in atomic mode at a retry point (as in AppKit's live-resize loop) lays out, repaints and presents before returning |
-| metrics-harness / metrics-scenarios / guibench | not tests: the performance comparison (see Performance); backends `skia` (GPU surfaces), `skia-cpu`, `skia-before`, `native` |
+| gtk-host-test | Linux with a display (else skipped): the GTK host's real windows: GTK paints the presented buffer, which equals the frame, partial updates, the frame on screen (grim under sway); input as GdkEvents; typing through GtkIMContextSimple (dead key, Ctrl-Shift-U shown as marked text); real keyboard input through the compositor (wtype); clipboard text and images, with other processes (wl-clipboard); resize; cursors; file-drop URI lists; close box |
+| metrics-harness / metrics-scenarios / guibench | not tests: the performance comparison (see Performance; input as NSEvents on macOS, GdkEvents on Linux: metrics-input-*.rkt); backends `skia` (GPU surfaces), `skia-cpu`, `skia-before`, `native` |
 
 ## Metrics (`PLT_SKIA_METRICS=<file>`)
 
@@ -528,6 +529,73 @@ Reproduce: `racket gui-test/tests/racket/gui/skia/metrics-harness.rkt --runs 3
 windows), and `racket gui-test/tests/racket/gui/skia/guibench.rkt` with and
 without `PLT_GUI_BACKEND=skia PLT_DRAW_BACKEND=skia`.
 
+## Performance (Linux, GTK host)
+
+Measured 2026-09-25 in a Linux VM on the same Apple M5: Podman machine
+`skia-krun` (libkrun, arm64, 6 vCPU, 8 GB), container `racket-skia-gtkhost`
+(racket-skia/gtkhost-linux: Debian bookworm, Racket 9.3 CS, GTK 3.24.38, Cairo
+1.16, libSkiaSharp 3.119.4), a headless sway 1.7 session (pixman renderer, one
+1280x800 output, windows floating) with an idle virtual keyboard (wtype) in the
+seat, so the compositor gives windows the keyboard focus as on a desktop.
+**native** = racket/gui's gtk platform with racket/draw on Cairo; **skia** =
+the skia platform on the GTK host with racket/draw on Skia (CPU frames). Both
+are real Wayland windows. Every run a fresh process, backends interleaved,
+3 runs. The harness injects the same GdkEvents into both (metrics-input-gtk.rkt,
+dispatched by GTK), and "idle" includes, for skia, rendering the window and
+presenting it (copy into the window's buffer and queuing GTK's redraw), while
+native's GTK paint happens after Racket is idle, as on macOS.
+
+`guibench.rkt` (3 runs, min-max):
+
+| metric (ms) | native GTK | skia on the GTK host |
+|---|---|---|
+| startup to first canvas paint | 32.7-35.5 | 28.5-35.7 |
+| canvas `refresh-now`, per frame | 7.6-15.0 | 12.9-17.6 |
+| `text%` insert 2000 chars (yield every 50) | 163-225 | 195-235 |
+| 30 `resize`s with relayout | 0.1-0.2 | 0.2 |
+
+`metrics-harness.rkt --runs 3 --backends native,skia --drracket --headed
+--scenarios typing,scroll,animation,resize` (medians over the runs of each
+run's percentile):
+
+| metric (ms unless noted) | native GTK | skia on the GTK host |
+|---|---|---|
+| typing into a `text%`: input→paint p50 / p95 / p99 | 0.1 / 0.4 / 1.6 | 0.2 / 0.6 / 1.0 |
+| typing: input→idle p50 / p95 / p99 | 0.2 / 0.7 / 5.2 | 0.6 / 2.2 / 5.0 |
+| typing: 60 keys at once, until idle | 13.5 | 12.5 |
+| scrolling a 400-line editor (Page Down): input→paint p50 / p95 | 0.7 / 0.8 | 0.9 / 1.7 |
+| scrolling: input→idle p50 / p95 | 0.8 / 1.9 | 1.7 / 4.9 |
+| canvas animation (timer 16 ms): frame interval p50 / p95 / p99 | 16.7 / 19.9 / 35.7 | 16.6 / 22.8 / 40.3 |
+| animation: frames in 3 s | 177 | 173 |
+| window `resize` → canvas painted p50 / p95 | 3.0 / 3.5 | 3.7 / 4.7 |
+| window `resize` → idle p50 / p95 | 4.6 / 9.8 | 4.4 / 11.2 |
+| DrRacket: process start → main window | 1850 | 1950 |
+| DrRacket: keystroke handled p50 / p95 | 1.0 / 2.9 | 1.1 / 2.2 |
+| DrRacket: keystroke → idle p50 / p95 / p99 | 1.0 / 3.4 / 9.2 | 1.2 / 2.8 / 4.7 |
+| small program: process start → first paint / → interactive | 580 / 590 | 390 / 400 |
+| small program: peak RSS / Racket heap (MB) | 290 / 150 | 309 / 167 |
+| DrRacket process: peak RSS / Racket heap (MB) | 554 / 391 | 553 / 398 |
+| hitches (> 50 ms) in the series above | only resize-to-idle's first sample (2000 ms timeout, both, as on macOS) | same |
+| popup menu: right-click → `demand-callback` / → closed by a queued Escape | not measurable (below) | 0.0 / 2.7 (p95 5.1) |
+| modal dialog: Return → dialog's canvas painted / Escape → closed | not measurable (below) | 2.3 / 0.5 |
+
+Presentation cost (`PLT_SKIA_METRICS`, one guibench run on skia): `present`
+(dirty rows copied into the window's Cairo surface, GTK redraw queued) p50
+0.1 ms, p95 0.2 ms, max 3.7 ms (a whole 900x700 frame); render + present p50
+0.5 ms, p95 3.7 ms. GTK's own paint of the clipped region and its buffer
+handoff to the compositor come after that, from GTK's frame clock, outside
+these numbers (the earlier `bench-linux` measurement of a 900x700 blit in a GTK
+canvas: 0.24 ms, 0.5 ms with the Wayland commit), so a direct Wayland shm path
+was not worth adding. The native menu and dialog scenarios cannot be driven
+with injected GdkEvents on Wayland (a native GTK popup menu needs the serial of
+a real input event for its grab; the native dialog does not receive the
+injected Escape), so they were run for skia only. The two backends are close
+on Linux: skia's view-tree drawing on Skia's CPU raster is slower for the heavy
+canvas (the shim's per-call overhead, see racket-skia bench-linux) and costs a
+little more to idle for scrolling, while start-up to first paint is faster and
+DrRacket's typing tail is shorter. An earlier preview on the applehv VM gave
+the same picture.
+
 ## Status
 
 **M1** (`v0.1.0-wx-skia-m1`): `PLT_GUI_BACKEND=skia racket hello.rkt` shows a
@@ -566,6 +634,17 @@ dc.rkt 1386/1386 on both backends, skia-compare unchanged; on the iPad
 simulator hello, form, notepad, canvas, bigbang and blackjack pass on GPU
 frames, including a cold first launch.
 
+**Linux GTK host** (`v0.6.0-gtk-host`, issue #7): `host-gtk.rkt`, real GTK 3
+windows on Wayland and X11 (Xwayland) with CPU raster presentation of dirty
+rectangles; the whole suite runs on it (`PLT_SKIA_TEST_HOST=gtk`) plus
+gtk-host-test. Tests (2026-09-25, Linux VM above): 289 checks pass on the GTK
+host under Wayland, the same 289 under X11 (`GDK_BACKEND=x11`), and 289 with
+the headless host; racket/draw on Skia. Samples, games (mines, same,
+lights-out, blackjack), big-bang, slideshow, plot and DrRacket (start, type,
+Run, REPL) were run on it and checked by eye from screenshots (grim) of the
+sway session, at scale 1, 2, 1.5 (compositor) and with
+`PLT_DISPLAY_BACKING_SCALE=1.25`.
+
 ## Limits (current)
 
 * GPU window surfaces exist only for Metal (macOS, iOS). Linux (and the
@@ -584,6 +663,15 @@ frames, including a cold first launch.
   deprecated OpenGL on macOS and iOS has only OpenGL ES (also deprecated), which
   sgl's and the GL board games' desktop GL 1.x calls do not target. Supporting
   it would mean GL canvases as separate native layers or a translation to Metal.
+* Linux (GTK host): Wayland ignores a window's position (`set-position`,
+  centering) and toplevel opacity (dialog fades end without fading); GTK 3's
+  scale is an integer, so a fractional compositor scale is the compositor's
+  downsampling of a 2x buffer (or use `PLT_DISPLAY_BACKING_SCALE`); files
+  dropped from other applications and image cursors are implemented but not
+  exercised under headless sway (no drag source, no pointer device), nor is
+  real pointer input through the compositor (keyboard input is, with wtype);
+  frames are CPU rasters copied into GTK's buffer (no GL/Vulkan surface, no
+  direct `wl_shm` path).
 * Printing writes a PDF to the temporary directory (logged on `racket/gui`).
 * Image cursors: macOS makes an NSCursor from the masked image; touch hosts
   have no cursor.
