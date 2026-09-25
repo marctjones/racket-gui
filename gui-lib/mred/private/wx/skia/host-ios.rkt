@@ -1,18 +1,21 @@
 #lang racket/base
 ;; iOS host, over the C functions exported by the UIKit shim
-;; (racket-mobile/ios-app/RacketHost.m): app_wait_event, app_present,
-;; app_show_keyboard. The device has one screen (`single-surface?`): every
-;; frame fills it, dialogs are centered over it, and the host composites the
-;; shown windows (back to front) into one screen image that it presents.
-;;
-;; Not yet tested on a device or simulator (see SKIA.md).
+;; (racket-mobile/ios-app/RacketHost.m, built with -DGUI_RUNNER):
+;;   app_wait_event / app_event_fd   the input queue and its wake-up pipe
+;;   app_present                     a BGRA frame -> CGImage -> the view's layer (CPU path)
+;;   app_gpu_*                       the same frame drawn into a Metal drawable (GPU path)
+;;   app_show_keyboard, app_clipboard_*, app_stage
+;; The device has one screen (`single-surface?`): every frame fills it (the
+;; UIKit view, inside the safe area and above the soft keyboard), dialogs are
+;; centered over it, and the host composites the shown windows (back to front)
+;; into one screen image that it presents.
 (require ffi/unsafe
+         ffi/unsafe/port
          racket/class
          racket/draw
          racket/draw/unsafe/cairo
          (only-in racket/draw/private/local get-cairo-surface)
-         "host.rkt"
-         "../common/queue.rkt")
+         "host.rkt")
 
 (provide host%)
 
@@ -22,23 +25,50 @@
 (define (ffi name type [fail #f])
   (get-ffi-obj name #f type (lambda () (or fail (lambda args (error name "not available in this executable"))))))
 
-(define app-wait (ffi "app_wait_event" (_fun _double _appevent-pointer -> _int)
-                      (lambda (t e) 0)))
+(define app-wait (ffi "app_wait_event" (_fun _double _appevent-pointer -> _int) (lambda (t e) 0)))
+(define app-event-fd (ffi "app_event_fd" (_fun -> _int) (lambda () -1)))
 (define app-present (ffi "app_present" (_fun _pointer _int _int _int _double -> _void)
                          (lambda args (void))))
 (define app-kb (ffi "app_show_keyboard" (_fun _int -> _void) (lambda (on) (void))))
+(define app-stage (ffi "app_stage" (_fun _string/utf-8 -> _void) (lambda (s) (void))))
+(define app-free (ffi "app_free" (_fun _pointer -> _void) (lambda (p) (void))))
+(define app-clip-get (ffi "app_clipboard_get_text" (_fun -> _pointer) (lambda () #f)))
+(define app-clip-set (ffi "app_clipboard_set_text" (_fun _string/utf-8 -> _void) (lambda (s) (void))))
+(define app-clip-set-png (ffi "app_clipboard_set_png" (_fun _bytes _int -> _void) (lambda (b n) (void))))
+(define app-clip-get-png (ffi "app_clipboard_get_png" (_fun (n : (_ptr o _int)) -> (p : _pointer) -> (values p n))
+                              (lambda () (values #f 0))))
+(define app-clip-count (ffi "app_clipboard_change_count" (_fun -> _long) (lambda () 0)))
+;; GPU path (Skia on Metal): a canvas over the next drawable, or #f
+(define app-gpu-available (ffi "app_gpu_available" (_fun -> _int) (lambda () 0)))
+(define app-gpu-begin (ffi "app_gpu_begin_frame" (_fun _double _double _double -> _pointer) (lambda args #f)))
+(define app-gpu-end (ffi "app_gpu_end_frame" (_fun -> _void) (lambda () (void))))
+(define app-gpu-disable (ffi "app_gpu_disable" (_fun -> _void) (lambda () (void))))
+(define app-gpu-paused (ffi "app_gpu_paused" (_fun -> _int) (lambda () 0)))
 
 (define EV_DOWN 1) (define EV_MOVE 2) (define EV_UP 3) (define EV_CHAR 4)
-(define EV_KEY 5) (define EV_WHEEL 6) (define EV_RESIZE 7)
+(define EV_KEY 5) (define EV_WHEEL 6) (define EV_RESIZE 7) (define EV_HOVER 8)
+(define EV_MARKED 11) (define EV_HOME 12)
 (define (mods-of m)
   (append (if (positive? (bitwise-and m 1)) '(shift) null)
           (if (positive? (bitwise-and m 2)) '(meta) null)
           (if (positive? (bitwise-and m 4)) '(control) null)
-          (if (positive? (bitwise-and m 8)) '(alt) null)))
+          (if (positive? (bitwise-and m 8)) '(alt) null)
+          (if (positive? (bitwise-and m 16)) '(caps) null)))
 (define (key-code k)
   (case k
     [(1) #\backspace] [(2) #\return] [(3) #\tab] [(4) 'left] [(5) 'right]
-    [(6) 'up] [(7) 'down] [(8) 'escape] [(9) #\rubout] [(10) 'home] [else 'end]))
+    [(6) 'up] [(7) 'down] [(8) 'escape] [(9) #\rubout] [(10) 'home] [(11) 'end]
+    [(12) 'prior] [(13) 'next]
+    [else (if (<= 14 k 25)
+              (string->symbol (format "f~a" (- k 13)))
+              #f)]))
+
+;; how the frame reaches the screen: 'gpu (Metal drawable) or 'cpu (CGImage)
+(define present-mode
+  (let ([v (getenv "PLT_SKIA_IOS_PRESENT")])
+    (cond [(equal? v "cpu") 'cpu]
+          [(equal? v "gpu") 'gpu]
+          [else 'auto])))
 
 (define ios-window%
   (class* object% (host-window<%>)
@@ -52,13 +82,19 @@
     (define/public (get-handler) handler)
     (define/public (is-dialog?) dialog?)
     (define/public (get-frame) frame)
+    (define/public (get-title) title)
     (define/public (fit-screen!)
-      ;; frames fill the screen; dialogs keep their size, centered
+      ;; frames fill the screen; dialogs keep their size (at most the screen), centered
       (define-values (sw sh) (send host screen-size #t))
       (cond
         [dialog?
-         (set! x (max 0 (quotient (- sw w) 2)))
-         (set! y (max 0 (quotient (- sh h) 2)))]
+         (define nw (min w sw)) (define nh (min h sh))
+         (define nx (max 0 (quotient (- sw nw) 2)))
+         (define ny (max 0 (quotient (- sh nh) 3)))
+         (set! x nx) (set! y ny)
+         (unless (and (= nw w) (= nh h))
+           (set! w nw) (set! h nh)
+           (notify 'resize))]
         [else
          (unless (and (= w sw) (= h sh) (= x 0) (= y 0))
            (set! x 0) (set! y 0) (set! w sw) (set! h sh)
@@ -70,8 +106,9 @@
     (define/public (show on?)
       (unless (eq? shown? (and on? #t))
         (set! shown? (and on? #t))
+        (when on? (fit-screen!))
         (send host note-window this on?)
-        (when on? (fit-screen!) (notify 'expose))))
+        (when on? (notify 'expose))))
     (define/public (is-shown?) shown?)
     (define/public (set-title s) (set! title s))
     (define/public (set-client-size nw nh)
@@ -106,58 +143,131 @@
   (class* object% (host<%>)
     (super-new)
     (define windows null) ; shown, front first
-    (define screen-w 1024.0)
-    (define screen-h 768.0)
+    (define screen-w 1024)
+    (define screen-h 768)
     (define scale 2.0)
     (define screen-bm #f)
-    (define clip-text #f)
+    (define last-frame #f)   ; what was last presented (a window's frame or screen-bm)
+    (define present-count 0)
     (define grab #f) ; window that got the last touch-down
+    (define grab-button 'left)
+    (define lock (make-semaphore 1))
+
+    (define/public (get-windows) windows)
+    (define/public (get-present-count) present-count)
 
     (define/public (note-window win on?)
-      (set! windows (remq win windows))
+      (call-with-semaphore
+       lock
+       (lambda ()
+         (set! windows (remq win windows))
+         (when on? (set! windows (cons win windows)))))
       (cond
-        [on? (set! windows (cons win windows))
-             (activate-window win)]
+        [on? (activate-window win)]
         [else (send win set-active! #f)
+              (when (eq? grab win) (set! grab #f))
               (when (pair? windows) (activate-window (car windows)))
               (composite!)]))
     (define/public (activate-window win)
       (for ([o (in-list windows)] #:unless (eq? o win)) (send o set-active! #f))
       (send win set-active! #t))
 
+    ;; ------------------------------------------------------------
+    ;; presenting
+
+    (define gpu? (and (not (eq? present-mode 'cpu))
+                      (= 1 (app-gpu-available))))
+    (define gpu-failures 0)
+    (define/public (get-present-path) (if gpu? 'gpu 'cpu))
+
     (define/public (composite!)
-      (define pw (inexact->exact (ceiling (* scale screen-w))))
-      (define ph (inexact->exact (ceiling (* scale screen-h))))
-      (unless (and screen-bm (= (send screen-bm get-width) (inexact->exact (ceiling screen-w)))
-                   (= (send screen-bm get-height) (inexact->exact (ceiling screen-h))))
-        (set! screen-bm (make-bitmap (inexact->exact (ceiling screen-w))
-                                     (inexact->exact (ceiling screen-h)) #f
-                                     #:backing-scale scale)))
-      (define dc (send screen-bm make-dc))
-      (send dc clear)
-      (for ([win (in-list (reverse windows))])
-        (define f (send win get-frame))
-        (when f
-          (define-values (x y) (send win get-position))
-          (when (send win is-dialog?)
-            (send dc set-brush (make-brush #:color (make-color 0 0 0 0.33)))
-            (send dc set-pen (make-pen #:style 'transparent))
-            (send dc draw-rectangle 0 0 screen-w screen-h))
-          (send dc draw-bitmap f x y)))
-      (define s (send screen-bm get-cairo-surface))
+      (call-with-semaphore lock (lambda () (do-composite!))))
+
+    (define/private (do-composite!)
+      (define shown (for/list ([w (in-list windows)] #:when (send w get-frame)) w))
+      (define bm
+        (cond
+          ;; one full-screen window: present its frame as is
+          [(and (pair? shown) (null? (cdr shown))
+                (not (send (car shown) is-dialog?))
+                (let ([f (send (car shown) get-frame)])
+                  (and (= (send f get-width) screen-w)
+                       (= (send f get-height) screen-h)
+                       (= (send f get-backing-scale) scale))))
+           (send (car shown) get-frame)]
+          [else
+           (unless (and screen-bm
+                        (= (send screen-bm get-width) screen-w)
+                        (= (send screen-bm get-height) screen-h)
+                        (= (send screen-bm get-backing-scale) scale))
+             (set! screen-bm (make-bitmap screen-w screen-h #f #:backing-scale scale)))
+           (define dc (send screen-bm make-dc))
+           (send dc set-background (make-color 242 242 242))
+           (send dc clear)
+           (for ([win (in-list (reverse shown))])
+             (define f (send win get-frame))
+             (define-values (x y) (send win get-position))
+             (when (send win is-dialog?)
+               (send dc set-brush (make-brush #:color (make-color 0 0 0 0.3)))
+               (send dc set-pen (make-pen #:style 'transparent))
+               (send dc draw-rectangle 0 0 screen-w screen-h))
+             (send dc draw-bitmap f x y))
+           screen-bm]))
+      (set! last-frame bm)
+      (set! present-count (add1 present-count))
+      (present-bitmap bm))
+
+    (define/private (present-bitmap bm)
+      (define pw (inexact->exact (ceiling (* scale (send bm get-width)))))
+      (define ph (inexact->exact (ceiling (* scale (send bm get-height)))))
+      (define s (send bm get-cairo-surface))
       (cairo_surface_flush s)
       (define data (cairo_image_surface_get_data* s))
-      (if data
-          (app-present data pw ph (cairo_image_surface_get_stride s) scale)
-          (let ([b (make-bytes (* 4 pw ph))])
-            (send screen-bm get-argb-pixels 0 0 pw ph b #f #t #:unscaled? #t)
-            ;; ARGB -> BGRA
-            (for ([i (in-range 0 (bytes-length b) 4)])
-              (define a (bytes-ref b i)) (define r (bytes-ref b (+ i 1)))
-              (define g (bytes-ref b (+ i 2))) (define bl (bytes-ref b (+ i 3)))
-              (bytes-set! b i bl) (bytes-set! b (+ i 1) g)
-              (bytes-set! b (+ i 2) r) (bytes-set! b (+ i 3) a))
-            (app-present b pw ph (* 4 pw) scale))))
+      (define stride (cairo_image_surface_get_stride s))
+      (cond
+        [(and gpu? data (present-gpu data pw ph stride)) (void)]
+        [data (app-present data pw ph stride scale)]
+        [else
+         (define b (make-bytes (* 4 pw ph)))
+         (send bm get-argb-pixels 0 0 pw ph b #f #t #:unscaled? #t)
+         ;; ARGB -> BGRA
+         (for ([i (in-range 0 (bytes-length b) 4)])
+           (define a (bytes-ref b i)) (define r (bytes-ref b (+ i 1)))
+           (define g (bytes-ref b (+ i 2))) (define bl (bytes-ref b (+ i 3)))
+           (bytes-set! b i bl) (bytes-set! b (+ i 1) g)
+           (bytes-set! b (+ i 2) r) (bytes-set! b (+ i 3) a))
+         (app-present b pw ph (* 4 pw) scale)]))
+
+    ;; The GPU path: the frame's pixels become an sk_image (no copy) drawn into
+    ;; the Metal drawable's canvas, which Skia uploads as a texture.
+    (define/private (present-gpu data pw ph stride)
+      (cond
+        [(= 1 (app-gpu-paused)) #t] ; backgrounded: nothing may be drawn; the next expose repaints
+        [else
+         (define canvas (app-gpu-begin (exact->inexact (/ pw scale)) (exact->inexact (/ ph scale)) scale))
+         (cond
+           [canvas
+            (set! gpu-failures 0)
+            (gpu-draw-pixels canvas data pw ph stride)
+            (app-gpu-end)
+            #t]
+           [else
+            (set! gpu-failures (add1 gpu-failures))
+            (when (gpu-failures . > . 5)
+              (app-stage "skia host: no Metal drawables; presenting on the CPU path")
+              (set! gpu? #f)
+              (app-gpu-disable))
+            #f])]))
+
+    ;; screen dump (tests, the app runner's checks)
+    (define/public (save-screen path)
+      (call-with-semaphore
+       lock
+       (lambda ()
+         (and last-frame (send last-frame save-file path 'png)))))
+
+    ;; ------------------------------------------------------------
+    ;; input
 
     (define/private (window-at px py)
       (for/first ([win (in-list windows)]
@@ -168,61 +278,93 @@
 
     (define/private (deliver win e) ((send win get-handler) e))
 
-    (define ev (make-appevent 0 0 0 0 0.0 0.0 0.0 0.0))
-    (define/private (handle-app-event)
+    (define home-handler void)
+    (define/public (set-home-handler! proc) (set! home-handler proc))
+
+    ;; handles one event from UIKit (or injected by a script)
+    (define/private (handle-app-event ev)
       (define t (appevent-type ev))
       (define px (appevent-x ev))
       (define py (appevent-y ev))
+      (define mods (mods-of (appevent-mods ev)))
       (define now (current-milliseconds))
-      (define (mouse kind win)
+      (define (mouse kind win button buttons clicks)
         (when win
           (define-values (x y) (send win get-position))
-          (deliver win (hevent kind (- px x) (- py y) 'left
-                               (if (eq? kind 'mouse-up) null '(left))
-                               null #f #f #f 0 0 1 now))))
+          (deliver win (hevent kind (- px x) (- py y) button buttons
+                               mods #f #f #f 0 0 clicks now))))
       (cond
         [(= t EV_RESIZE)
-         (set! screen-w px) (set! screen-h py)
-         (set! scale (appevent-dx ev))
-         (for ([w (in-list windows)]) (send w fit-screen!))
-         (composite!)]
+         (define nw (max 1 (inexact->exact (floor px))))
+         (define nh (max 1 (inexact->exact (floor py))))
+         (define ns (appevent-dx ev))
+         (unless (and (= nw screen-w) (= nh screen-h) (= ns scale))
+           (set! screen-w nw) (set! screen-h nh)
+           (set! scale ns)
+           (for ([w (in-list windows)])
+             (send w fit-screen!)
+             (send w notify 'expose)))]
         [(= t EV_DOWN)
          ;; modal: touches go to the front-most window
          (set! grab (and (pair? windows) (car windows)))
-         (mouse 'mouse-down grab)]
-        [(= t EV_MOVE) (mouse 'mouse-move (or grab (window-at px py)))]
-        [(= t EV_UP) (mouse 'mouse-up grab) (set! grab #f)]
+         (set! grab-button (if (= 1 (appevent-key ev)) 'right 'left))
+         (mouse 'mouse-down grab grab-button (list grab-button) (max 1 (appevent-pad ev)))]
+        [(= t EV_MOVE)
+         (mouse 'mouse-move (or grab (window-at px py)) #f (if grab (list grab-button) null) 0)]
+        [(= t EV_HOVER)
+         (unless grab (mouse 'mouse-move (window-at px py) #f null 0))]
+        [(= t EV_UP)
+         (mouse 'mouse-up grab grab-button null 0)
+         (set! grab #f)]
         [(= t EV_WHEEL)
          (define win (window-at px py))
          (when win
            (define-values (x y) (send win get-position))
-           (deliver win (hevent 'wheel (- px x) (- py y) #f null null #f #f #f
+           (deliver win (hevent 'wheel (- px x) (- py y) #f null mods #f #f #f
                                 (appevent-dx ev) (appevent-dy ev) 0 now)))]
         [(or (= t EV_CHAR) (= t EV_KEY))
          (define win (and (pair? windows) (car windows)))
          (when win
            (define k (if (= t EV_CHAR)
                          (let ([c (appevent-key ev)])
-                           (and (not (<= #xD800 c #xDFFF)) (<= c #x10FFFF) (integer->char c)))
+                           (and (not (<= #xD800 c #xDFFF)) (<= 0 c #x10FFFF) (integer->char c)))
                          (key-code (appevent-key ev))))
            (when k
-             (define mods (mods-of (appevent-mods ev)))
-             (deliver win (hevent 'key-down #f #f #f null mods k k #f 0 0 0 now))
-             (deliver win (hevent 'key-up #f #f #f null mods k k #f 0 0 0 now))))]
+             (cond
+               ;; plain typed text (soft keyboard, hardware keys without Command/Control)
+               [(and (= t EV_CHAR) (null? (remq 'shift (remq 'caps mods))) (not (char-iso-control? k)))
+                (deliver win (hevent 'text #f #f #f null null #f #f (string k) 0 0 0 now))]
+               [else
+                (deliver win (hevent 'key-down #f #f #f null mods k k #f 0 0 0 now))
+                (deliver win (hevent 'key-up #f #f #f null mods k k #f 0 0 0 now))])))]
+        [(= t EV_HOME) (home-handler)]
         [else (void)]))
 
-    ;; The shim's queue cannot wake Racket's scheduler, so a thread polls it.
+    ;; scripted input: (inject! type #:key #:mods #:x #:y #:dx #:dy #:pad), as if from UIKit
+    (define/public (inject! type #:key [key 0] #:mods [m 0] #:x [x 0.0] #:y [y 0.0]
+                            #:dx [dx 0.0] #:dy [dy 0.0] #:pad [pad 0])
+      (handle-app-event (make-appevent type key m pad (exact->inexact x) (exact->inexact y)
+                                       (exact->inexact dx) (exact->inexact dy))))
+
+    ;; UIKit's queue wakes Racket's scheduler through a pipe (app_event_fd);
+    ;; without one (an older shim), a thread polls it.
     (define started? #f)
     (define/public (start!)
       (unless started?
         (set! started? #t)
+        (define fd (app-event-fd))
+        (define wake (and (fd . >= . 0) (unsafe-fd->evt fd 'read)))
+        (define ev (make-appevent 0 0 0 0 0.0 0.0 0.0 0.0))
         (thread (lambda ()
                   (let loop ()
                     (let drain ()
                       (when (= 1 (app-wait 0.0 ev))
-                        (handle-app-event)
+                        (with-handlers ([exn:fail? (lambda (e) ((error-display-handler) (exn-message e) e))])
+                          (handle-app-event ev))
                         (drain)))
-                    (sync/timeout 0.008 never-evt)
+                    (if wake
+                        (sync wake)
+                        (sync/timeout 0.008 never-evt))
                     (loop))))))
 
     (define/public (make-window handler
@@ -231,21 +373,69 @@
                                 #:dialog? [dialog? #f]
                                 #:parent [parent #f]
                                 #:style [style null])
-      (new ios-window% [handler handler] [host this] [title title] [dialog? dialog?] [w w] [h h]))
+      (new ios-window% [handler handler] [host this] [title (or title "")] [dialog? dialog?] [w w] [h h]))
 
-    (define/public (screen-size all?) (values (inexact->exact (floor screen-w))
-                                              (inexact->exact (floor screen-h))))
+    (define/public (screen-size all?) (values screen-w screen-h))
     (define/public (screen-origin all?) (values 0 0))
     (define/public (screen-count) 1)
     (define/public (backing-scale) scale)
-    (define/public (clipboard-text) clip-text)
-    (define/public (set-clipboard-text! s) (set! clip-text s))
-    (define/public (clipboard-bitmap) #f)
-    (define/public (set-clipboard-bitmap! bm) (void))
+
+    ;; clipboard: UIPasteboard
+    (define/public (clipboard-text)
+      (define p (app-clip-get))
+      (and p (begin0 (cast p _pointer _string/utf-8) (app-free p))))
+    (define/public (set-clipboard-text! s) (app-clip-set s))
+    (define/public (clipboard-bitmap)
+      (define-values (p n) (app-clip-get-png))
+      (and p
+           (let ([b (make-bytes n)])
+             (memcpy b p n)
+             (app-free p)
+             (with-handlers ([exn:fail? (lambda (e) #f)])
+               (read-bitmap (open-input-bytes b) 'png/alpha)))))
+    (define/public (set-clipboard-bitmap! bm)
+      (define o (open-output-bytes))
+      (send bm save-file o 'png)
+      (define b (get-output-bytes o))
+      (app-clip-set-png b (bytes-length b)))
+    (define/public (clipboard-change-count) (app-clip-count))
+
     (define/public (bell) (void))
     (define/public (has-hover?) #f)
     (define/public (mouse-position) (values 0 0 null null))
     (define/public (dark-mode?) #f)
     (define/public (single-surface?) #t)
     (define/public (show-keyboard on?) (app-kb (if on? 1 0)))
-    (define/public (wake!) (void))))
+    (define/public (wake!) (void))
+    (define/public (stage! s) (app-stage s))))
+
+;; ------------------------------------------------------------
+;; The GPU path draws the frame as an image into the drawable's canvas (racket/draw's
+;; Skia bindings; on iOS racket/draw always runs on Skia).
+
+(define skia-error #f)
+(define skia (and (eq? (system-type 'os*) 'ios)
+                  (with-handlers ([exn:fail? (lambda (e) (set! skia-error (exn-message e)) #f)])
+                    (dynamic-require 'racket/draw/unsafe/skia #f)
+                    (lambda (name) (dynamic-require 'racket/draw/unsafe/skia name)))))
+(define-values (make-info make-sampling pixmap-new pixmap-free image-new image-unref draw-image)
+  (if skia
+      (values (skia 'make-sk_imageinfo) (skia 'make-sk_sampling_options)
+              (skia 'sk_pixmap_new_with_params) (skia 'sk_pixmap_destructor)
+              (skia 'sk_image_new_raster) (skia 'sk_image_unref) (skia 'sk_canvas_draw_image))
+      (values #f #f #f #f #f #f #f)))
+(define sampling (and make-sampling (make-sampling 0 #f 0.0 0.0 0 0))) ; nearest, no mipmaps
+
+(define gpu-logged? #f)
+(define (gpu-draw-pixels canvas data pw ph stride)
+  (unless gpu-logged?
+    (set! gpu-logged? #t)
+    (app-stage (format "skia host: GPU present ~ax~a, skia bindings ~a" pw ph (or skia-error "ok"))))
+  (when skia
+    ;; BGRA8888 = 6, premultiplied = 2; the image wraps the pixels (no copy)
+    (define pm (pixmap-new (make-info #f pw ph 6 2) data stride))
+    (define img (image-new pm #f #f))
+    (when img
+      (draw-image canvas img 0.0 0.0 sampling #f)
+      (image-unref img))
+    (pixmap-free pm)))
