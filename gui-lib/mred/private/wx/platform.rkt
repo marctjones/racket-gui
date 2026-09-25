@@ -17,6 +17,15 @@
       [(macosx) '(lib "mred/private/wx/cocoa/platform.rkt")]
       [(unix) gtk-lib])))
 
+;; skia: self-drawn platform (see SKIA.md); used on iOS, or when
+;; PLT_GUI_BACKEND=skia. Declared as its own runtime path so that it is
+;; always a dependency (for `raco exe` and demodularized iOS builds).
+(define-runtime-module-path-index skia-platform-lib
+  '(lib "mred/private/wx/skia/platform.rkt"))
+(define (use-skia-platform?)
+  (or (eq? (system-type 'os*) 'ios)
+      (equal? (getenv "PLT_GUI_BACKEND") "skia")))
+
 (define-values (button%
                 canvas%
                 canvas-panel%
@@ -88,4 +97,5 @@
                 graphical-system-type
                 white-on-black-panel-scheme?
                 tab-panel-available?)
-  ((dynamic-require platform-lib 'platform-values)))
+  ((dynamic-require (if (use-skia-platform?) skia-platform-lib platform-lib)
+                    'platform-values)))
