@@ -22,7 +22,9 @@
          "../common/handlers.rkt"
          "../../lock.rkt")
 
-(provide host%)
+(provide host%
+         ;; for tests:
+         (protect-out bitmap->cgimage cgimage-argb-at))
 
 (import-class NSApplication NSWindow NSView NSEvent NSDate NSScreen NSCursor
               NSPasteboard NSMenu NSMenuItem NSArray NSDictionary NSUserDefaults
@@ -238,13 +240,17 @@
 (define kCGBitmapByteOrder32Big (arithmetic-shift 4 12))
 (define color-space (CGColorSpaceCreateDeviceRGB))
 
+;; PLT_SKIA_PRESENT=argb: always copy pixels with get-argb-pixels (slower; for testing)
+(define force-argb? (equal? (getenv "PLT_SKIA_PRESENT") "argb"))
+
 ;; -> CGImageRef (caller releases), from a racket/draw bitmap
-(define (bitmap->cgimage bm)
+(define (bitmap->cgimage bm #:force-argb? [force-argb? force-argb?])
   (define s (send bm get-backing-scale))
   (define pw (inexact->exact (ceiling (* s (send bm get-width)))))
   (define ph (inexact->exact (ceiling (* s (send bm get-height)))))
-  (define surface (with-handlers ([exn:fail? (lambda (e) #f)])
-                    (send bm get-cairo-surface)))
+  (define surface (and (not force-argb?)
+                       (with-handlers ([exn:fail? (lambda (e) #f)])
+                         (send bm get-cairo-surface))))
   (define-values (data stride order)
     (cond
       [(and surface
@@ -266,6 +272,23 @@
   (CGDataProviderRelease prov)
   (CFRelease data)
   img)
+
+;; draws a CGImage into a one-pixel ARGB context: (list a r g b) at device pixel x, y
+(define-cg CGBitmapContextCreate (_fun _pointer _size _size _size _size _pointer _uint32 -> _pointer))
+(define-cg CGContextDrawImage (_fun _pointer _NSRect _pointer -> _void))
+(define-cg CGContextRelease (_fun _pointer -> _void))
+(define-cg CGImageGetWidth (_fun _pointer -> _size))
+(define-cg CGImageGetHeight (_fun _pointer -> _size))
+(define (cgimage-argb-at img x y)
+  (define buf (make-bytes 4 0))
+  (define ctx (CGBitmapContextCreate buf 1 1 8 4 color-space
+                                     (bitwise-ior kCGBitmapByteOrder32Big kCGImageAlphaPremultipliedFirst)))
+  (define w (CGImageGetWidth img))
+  (define h (CGImageGetHeight img))
+  ;; CG's origin is bottom-left: place the image so that pixel (x, y) lands on (0, 0)
+  (CGContextDrawImage ctx (make-NSRect (make-NSPoint (- x) (- (- h y 1))) (make-NSSize w h)) img)
+  (CGContextRelease ctx)
+  (bytes->list buf))
 
 ;; ------------------------------------------------------------
 ;; cursors
@@ -551,9 +574,10 @@
         (define layer (tell view layer))
         (when layer (tellv layer setContents: #:type _pointer image))))
 
+    ;; make this the key window, without pulling a background app forward
     (define/public (activate)
-      (tellv app activateIgnoringOtherApps: #:type _BOOL #t)
-      (tellv win makeKeyAndOrderFront: #f))
+      (when (tell #:type _BOOL app isActive)
+        (tellv win makeKeyAndOrderFront: #f)))
     (define/public (is-active?) active?)
 
     (define/public (set-min-size mw mh)

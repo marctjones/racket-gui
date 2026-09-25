@@ -19,7 +19,7 @@
   (send f show #t)
   (define (pump) (let loop ([idle 0])
                    (cond [(yield) (loop 0)]
-                         [(< idle 5) (sleep 0.02) (loop (add1 idle))]
+                         [(< idle 25) (sleep 0.02) (loop (add1 idle))]
                          [else (void)])))
   (pump)
   ((dynamic-require post-module 'post-click-and-type) btn txt pump)

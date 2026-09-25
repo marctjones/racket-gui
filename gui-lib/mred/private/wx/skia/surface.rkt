@@ -226,23 +226,39 @@
            (set! capture-wx #f)
            (set-hover (target-at x y) e))]))
 
+    ;; Wheel deltas (in lines, possibly fractional from trackpads) accumulate
+    ;; per target and become wheel-up/down/left/right key events, following
+    ;; cocoa/window.rkt's do-wheel-event and the target's wheel-steps mode.
+    (define wheel-target #f)
+    (define wheel-left-x 0.0)
+    (define wheel-left-y 0.0)
     (define/private (dispatch-wheel target e)
-      ;; wheel steps become key events, as on the other platforms
-      (define dy (hevent-dy e))
-      (define dx (hevent-dx e))
+      (unless (eq? target wheel-target)
+        (set! wheel-target target)
+        (set! wheel-left-x 0.0)
+        (set! wheel-left-y 0.0))
       (define mode (send target get-wheel-steps-mode))
-      (define (steps d) (case mode
-                          [(fraction) (abs d)]
-                          [(integer) (max 1 (truncate (abs d)))]
-                          [else 1.0]))
-      (define (send-wheel code d)
+      (define (emit code steps)
         (define k (make-key target code e))
-        (send k set-wheel-steps (exact->inexact (steps d)))
+        (send k set-wheel-steps (exact->inexact steps))
         (deliver-key-to target k))
-      (unless (zero? dy)
-        (send-wheel (if (positive? dy) 'wheel-up 'wheel-down) dy))
-      (unless (zero? dx)
-        (send-wheel (if (positive? dx) 'wheel-left 'wheel-right) dx)))
+      ;; returns the leftover
+      (define (axis d up down)
+        (cond
+          [(zero? d) 0.0]
+          [(eq? mode 'fraction)
+           (emit (if (positive? d) up down) (abs d))
+           0.0]
+          [((abs d) . < . 1.0) d]
+          [(eq? mode 'integer)
+           (define n (truncate (abs d)))
+           (emit (if (positive? d) up down) n)
+           (if (positive? d) (- d n) (+ d n))]
+          [else
+           (emit (if (positive? d) up down) 1.0)
+           (axis (if (positive? d) (- d 1.0) (+ d 1.0)) up down)]))
+      (set! wheel-left-y (axis (+ wheel-left-y (hevent-dy e)) 'wheel-up 'wheel-down))
+      (set! wheel-left-x (axis (+ wheel-left-x (hevent-dx e)) 'wheel-left 'wheel-right)))
 
     ;; ------------------------------------------------------------
     ;; keyboard
