@@ -93,9 +93,13 @@
 (define NSApplicationActivationPolicyAccessory 1)
 (tellv app setActivationPolicy: #:type _int NSApplicationActivationPolicyAccessory)
 
+;; PLT_SKIA_NO_ACTIVATE=1 (set by the tests and benchmarks): never take the focus from the
+;; user: stay an accessory application (no Dock icon, no menu bar), never activate, and
+;; order windows in without making them key.
+(define no-activate? (equal? (getenv "PLT_SKIA_NO_ACTIVATE") "1"))
 (define promoted? #f)
 (define (promote-to-gui!)
-  (unless promoted?
+  (unless (or promoted? no-activate?)
     (set! promoted? #t)
     (tellv app setActivationPolicy: #:type _int NSApplicationActivationPolicyRegular)
     (install-app-menu)
@@ -762,7 +766,9 @@
         (cond
           [on?
            (promote-to-gui!)
-           (tellv win makeKeyAndOrderFront: #f)
+           (if no-activate?
+               (tellv win orderFrontRegardless)
+               (tellv win makeKeyAndOrderFront: #f))
            (notify 'expose)]
           [else
            (tellv win orderOut: #f)])))

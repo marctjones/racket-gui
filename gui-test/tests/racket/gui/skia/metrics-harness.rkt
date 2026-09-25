@@ -49,6 +49,8 @@
   ;; skia-before: the skia platform as it was before incremental redraw: every change
   ;; repaints the whole window, and frames reach the screen as a new CGImage each time
   (environment-variables-set! e #"PLT_SKIA_FULL_REDRAW" (and (equal? backend "skia-before") #"1"))
+  ;; the skia host never takes the focus (the native backend activates itself: run it sparingly)
+  (environment-variables-set! e #"PLT_SKIA_NO_ACTIVATE" #"1")
   (environment-variables-set! e #"PLT_SKIA_PRESENT" (and (equal? backend "skia-before") #"cgimage"))
   e)
 

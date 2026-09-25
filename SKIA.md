@@ -26,7 +26,9 @@ PLT_GUI_BACKEND=skia racket hello.rkt
 PLT_GUI_BACKEND=skia PLT_SKIA_HOST=headless racket hello.rkt
 ```
 
-Other environment variables: `PLT_SKIA_TRACE=1` prints every host event as it is
+Other environment variables: `PLT_SKIA_NO_ACTIVATE=1` (macOS host: never take the
+focus: an accessory application without Dock icon or menu bar, windows ordered in
+without becoming key; set by the live tests and the performance harness), `PLT_SKIA_TRACE=1` prints every host event as it is
 dispatched; `PLT_SKIA_CONTROL_FONT` overrides the control font face;
 `PLT_SKIA_HEADLESS_SIZE=WxH`, `PLT_SKIA_HEADLESS_SCALE` and `PLT_SKIA_DARK=1`
 configure the headless screen.
