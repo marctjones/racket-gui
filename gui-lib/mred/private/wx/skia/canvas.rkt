@@ -1,0 +1,505 @@
+#lang racket/base
+;; canvas% and canvas-panel%, following cocoa/canvas.rkt: an outer view (border,
+;; scroll bars) and a content view (the client area) that shows the backing
+;; bitmap of a backing-dc% (dc.rkt). Painting goes through canvas-mixin from
+;; common/, exactly as on the native platforms.
+(require racket/class
+         "local.rkt"
+         racket/draw
+         "view.rkt"
+         "theme.rkt"
+         "window.rkt"
+         "dc.rkt"
+         "scrollbar.rkt"
+         "panel.rkt"
+         "../common/backing-dc.rkt"
+         "../common/canvas-mixin.rkt"
+         "../common/event.rkt"
+         "../common/queue.rkt"
+         "../../lock.rkt")
+
+(provide (protect-out canvas%
+                      canvas-panel%))
+
+(define COMBO-W 24)
+
+(define canvas%
+  (canvas-mixin
+   (class (canvas-autoscroll-mixin window%)
+     (init parent
+           x y w h
+           style
+           [ignored-name #f]
+           [gl-config #f])
+
+     (inherit get-view
+              get-wx-window
+              get-eventspace
+              is-shown-to-root?
+              is-enabled-to-root?
+              is-window-enabled?
+              block-mouse-events
+              get-x get-y
+              register-as-child
+              get-size get-position get-client-size
+              set-focus
+              has-keyboard-focus?
+              is-auto-scroll? is-disabled-scroll?
+              get-virtual-width get-virtual-height
+              reset-auto-scroll
+              refresh-for-autoscroll
+              refresh-all-children
+              flush)
+
+     (define vscroll-ok? (and (or (memq 'vscroll style)
+                                  (memq 'auto-vscroll style))
+                              #t))
+     (define vscroll? vscroll-ok?)
+     (define hscroll-ok? (and (or (memq 'hscroll style)
+                                  (memq 'auto-hscroll style))
+                              #t))
+     (define hscroll? hscroll-ok?)
+
+     (define wants-focus? (and (not (memq 'no-focus style))
+                               (not (is-panel?))))
+     (define is-combo? (and (memq 'combo style) #t))
+     (define has-control-border? (and (not is-combo?)
+                                      (memq 'control-border style)
+                                      #t))
+     (define has-border? (or has-control-border? is-combo? (and (memq 'border style) #t)))
+
+     (define-values (x-margin y-margin)
+       (cond
+         [has-control-border? (values 3 3)]
+         [is-combo? (values 3 3)]
+         [has-border? (values 1 1)]
+         [else (values 0 0)]))
+
+     (define canvas-style style)
+
+     (define outer
+       (new view% [x (max 0 (or x 0))] [y (max 0 (or y 0))]
+            [w (max w (* 2 x-margin))] [h (max h (* 2 y-margin))]
+            [draw-proc (lambda (dc w h) (draw-frame dc w h))]))
+     (define content
+       (new view% [draw-proc (lambda (dc w h) (draw-content dc w h))]))
+     (send outer add-subview content)
+
+     (define dc #f)
+
+     (define/private (draw-frame dc w h)
+       (cond
+         [is-combo?
+          (define en (is-enabled-to-root?))
+          (fill-rrect dc 0 0 w h 4 (T (if en 'field 'ctrl-dis)))
+          (stroke-rrect dc 0 0 w h 4 (T 'ctrl-border))
+          (when (has-keyboard-focus?)
+            (fill-rect dc 4 (- h 2) (- w 8) 2 (T 'accent)))
+          (draw-chevron dc (- w (/ COMBO-W 2) 2) (/ h 2) 9 (T (if en 'text2 'text-dis)))]
+         [has-control-border?
+          (define en (is-enabled-to-root?))
+          (fill-rrect dc 0 0 w h 4 (T (if en 'field 'ctrl-dis)))
+          (stroke-rrect dc 0 0 w h 4 (T 'ctrl-border))
+          (when (has-keyboard-focus?)
+            (fill-rrect dc 1 (- h 2) (- w 2) 2 1 (T 'accent)))]
+         [has-border?
+          (stroke-rrect dc 0 0 w h 0 (T 'ctrl-border-strong))]
+         [else (void)]))
+
+     (define/private (draw-content cdc w h)
+       (define painted?
+         (and dc
+              (send dc on-backing-flush
+                    (lambda (bm)
+                      (cond
+                        [(procedure? bm)
+                         (bm cdc)]
+                        [else
+                         (send cdc draw-bitmap bm 0 0)])))))
+       (unless painted?
+         (define bg (get-canvas-background-for-clearing))
+         (when bg (fill-rect cdc 0 0 w h bg))
+         (queue-paint)))
+
+     (define/override (focus-is-on on?)
+       (super focus-is-on on?)
+       (send outer set-needs-display))
+
+     ;; The `queue-paint' and `paint-children' methods
+     ;; are defined by `canvas-mixin' from ../common/canvas-mixin
+     (define/public (queue-paint) (void))
+     (define/public (request-canvas-flush-delay) #f)
+     (define/public (cancel-canvas-flush-delay req) (void))
+     (define/public (queue-canvas-refresh-event thunk)
+       (queue-window-refresh-event this thunk))
+     (define/public (skip-pre-paint?) #f)
+
+     (define/public (paint-or-queue-paint)
+       (or (send dc can-backing-flush?)
+           (begin (queue-paint) #f)))
+
+     (define/public (do-canvas-backing-flush ctx)
+       (send content set-needs-display))
+
+     (define/public (schedule-periodic-backing-flush)
+       (void))
+
+     (define/public (begin-refresh-sequence)
+       (send dc suspend-flush))
+     (define/public (end-refresh-sequence)
+       (send dc resume-flush))
+
+     (define/private (refresh-one)
+       (queue-paint))
+     (define/override (refresh)
+       (refresh-one)
+       (refresh-all-children))
+
+     (define/public (queue-backing-flush)
+       ;; called atomically (not expecting exceptions)
+       (send content set-needs-display))
+
+     (define/public (worthwhile-to-paint?)
+       (is-shown-to-root?))
+
+     (define/override (get-content-view) content)
+
+     (define/public (can-gl?) #f)
+     (define/public (sync-gl?) #f)
+
+     (super-new
+      [parent parent]
+      [view outer]
+      [no-show? (memq 'deleted style)])
+
+     (send content set-wx this)
+
+     (define/public (get-canvas-backing-scale)
+       (define s (send (get-wx-window) get-surface))
+       (if s
+           (send (send s get-host-window) get-backing-scale)
+           1.0))
+
+     ;; ------------------------------------------------------------
+     ;; scroll bars
+
+     (define/private (make-bar vertical?)
+       (new scroller%
+            [owner this]
+            [vertical? vertical?]
+            [on-change (lambda (kind) (on-bar-change (if vertical? 'vertical 'horizontal) kind))]))
+     (define v-scroller (and vscroll-ok? (make-bar #t)))
+     (define h-scroller (and hscroll-ok? (make-bar #f)))
+     (when (and v-scroller vscroll?) (send outer add-subview (send v-scroller get-view)))
+     (when (and h-scroller hscroll?) (send outer add-subview (send h-scroller get-view)))
+
+     (define/private (on-bar-change direction kind)
+       (if (is-auto-scroll?)
+           (refresh-for-autoscroll)
+           (on-scroll (new scroll-event%
+                           [event-type kind]
+                           [direction direction]
+                           [position (get-scroll-pos direction)]))))
+
+     (define/private (layout)
+       (define w (send outer get-width))
+       (define h (send outer get-height))
+       (define sw SCROLL-WIDTH)
+       (define cw (max 0 (- w (if vscroll? sw 0) (* 2 x-margin) (if is-combo? COMBO-W 0))))
+       (define ch (max 0 (- h (if hscroll? sw 0) (* 2 y-margin))))
+       (send content set-frame x-margin y-margin cw ch)
+       (when v-scroller
+         (send (send v-scroller get-view) set-frame
+               (- w sw x-margin) y-margin sw (max 0 (- h (if hscroll? sw 0) (* 2 y-margin)))))
+       (when h-scroller
+         (send (send h-scroller get-view) set-frame
+               x-margin (- h sw y-margin) (max 0 (- w (if vscroll? sw 0) (* 2 x-margin))) sw)))
+     (layout)
+
+     (set! dc (make-object dc% this (memq 'transparent canvas-style)))
+
+     (send dc start-backing-retained)
+
+     (queue-paint)
+
+     (define/public (is-panel?) #f)
+
+     (define/public (get-dc) dc)
+
+     (define/public (make-compatible-bitmap w h)
+       (make-bitmap w h #t #:backing-scale (get-canvas-backing-scale)))
+
+     (define/override (fix-dc [refresh? #t])
+       (when (dc . is-a? . dc%)
+         (send dc reset-backing-retained)
+         (send dc set-auto-scroll
+               (if (is-auto-scroll?) (scroll-pos h-scroller) 0)
+               (if (is-auto-scroll?) (scroll-pos v-scroller) 0)))
+       (when refresh? (refresh-one)))
+
+     (define/override (maybe-register-as-child parent on?)
+       (register-as-child parent on?))
+
+     (define/public (on-paint) (void))
+
+     (define/override (set-size x y w h)
+       (do-set-size x y w h))
+
+     (define/private (do-set-size x y w h)
+       (super set-size x y w h)
+       (layout)
+       (fix-dc)
+       (when (and (is-auto-scroll?)
+                  (not (is-panel?)))
+         (reset-auto-scroll))
+       (on-size))
+
+     ;; this `on-size' method is for `editor-canvas%', only:
+     (define/public (on-size) (void))
+
+     (define/public (show-scrollbars h? v?)
+       (let ([h? (and h? hscroll-ok?)]
+             [v? (and v? vscroll-ok?)])
+         (unless (and (eq? h? hscroll?)
+                      (eq? v? vscroll?))
+           (cond
+             [(and h? (not hscroll?))
+              (send outer add-subview (send h-scroller get-view))]
+             [(and hscroll? (not h?))
+              (send (send h-scroller get-view) remove-from-superview)])
+           (set! hscroll? h?)
+           (cond
+             [(and v? (not vscroll?))
+              (send outer add-subview (send v-scroller get-view))]
+             [(and vscroll? (not v?))
+              (send (send v-scroller get-view) remove-from-superview)])
+           (set! vscroll? v?)
+           (let ([x (box 0)] [y (box 0)] [w (box 0)] [h (box 0)])
+             (get-position x y)
+             (get-size w h)
+             (do-set-size (unbox x) (unbox y) (unbox w) (unbox h))))))
+
+     (define/override (do-set-scrollbars h-step v-step
+                                         h-len v-len
+                                         h-page v-page
+                                         h-pos v-pos)
+       (scroll-range h-scroller h-len)
+       (scroll-page h-scroller h-page)
+       (unless (= h-pos -1)
+         (scroll-pos h-scroller h-pos))
+       (when h-scroller
+         (send h-scroller set-enabled (and h-step (positive? h-len))))
+       (scroll-range v-scroller v-len)
+       (scroll-page v-scroller v-page)
+       (unless (= v-pos -1)
+         (scroll-pos v-scroller v-pos))
+       (when v-scroller
+         (send v-scroller set-enabled (and v-step (positive? v-len)))))
+
+     (define/override (reset-dc-for-autoscroll)
+       (fix-dc))
+
+     (define/private (update which scroll- v)
+       (if (eq? which 'vertical)
+           (scroll- v-scroller v)
+           (scroll- h-scroller v)))
+
+     (define/public (set-scroll-page which v)
+       (update which scroll-page v))
+     (define/public (set-scroll-range which v)
+       (update which scroll-range v))
+     (define/public (set-scroll-pos which v)
+       (update which scroll-pos v))
+
+     (define/private (guard-scroll skip-guard? which get-v)
+       (if skip-guard?
+           (get-v)
+           (if (or (if (eq? which 'vertical)
+                       (not vscroll-ok?)
+                       (not hscroll-ok?))
+                   (is-disabled-scroll?)
+                   (is-auto-scroll?))
+               0
+               (get-v))))
+
+     (define/public (get-scroll-page which [skip-guard? #f])
+       (guard-scroll skip-guard?
+                     which
+                     (lambda ()
+                       (scroll-page (if (eq? which 'vertical) v-scroller h-scroller)))))
+     (define/public (get-scroll-range which [skip-guard? #f])
+       (guard-scroll skip-guard?
+                     which
+                     (lambda ()
+                       (scroll-range (if (eq? which 'vertical) v-scroller h-scroller)))))
+     (define/public (get-scroll-pos which [skip-guard? #f])
+       (guard-scroll skip-guard?
+                     which
+                     (lambda ()
+                       (scroll-pos (if (eq? which 'vertical) v-scroller h-scroller)))))
+
+     (define scroll-pos
+       (case-lambda
+         [(scroller val)
+          (when scroller (send scroller set-pos val))]
+         [(scroller)
+          (if scroller (send scroller get-pos) 0)]))
+
+     (define scroll-range
+       (case-lambda
+         [(scroller val)
+          (when scroller (send scroller set-range val))]
+         [(scroller)
+          (if scroller (send scroller get-range) 1)]))
+
+     (define scroll-page
+       (case-lambda
+         [(scroller val)
+          (when scroller (send scroller set-page val))]
+         [(scroller)
+          (if scroller (send scroller get-page) 1)]))
+
+     (define/override (enable-window on?)
+       ;; in atomic mode
+       (let ([on? (and on? (is-window-enabled?))])
+         (block-mouse-events (not on?))
+         (send outer set-needs-display)))
+
+     ;; ------------------------------------------------------------
+     ;; combo (used by combo-field%)
+
+     (define combo-items null)
+     (define/public (clear-combo-items)
+       (set! combo-items null))
+     (define/public (append-combo-item str)
+       (set! combo-items (append combo-items (list str)))
+       #t)
+     (define/public (on-combo-select i) (void))
+     (define/public (popup-combo)
+       (on-popup)
+       (define s (send (get-wx-window) get-surface))
+       (when (and s (pair? combo-items))
+         (define-values (ox oy) (send outer to-root 0 0))
+         ((dynamic-require 'mred/private/wx/skia/popup 'show-list-popup)
+          s
+          combo-items
+          ox (+ oy (send outer get-height))
+          (send outer get-width)
+          (lambda (i)
+            (when i
+              (queue-window-event this (lambda () (on-combo-select i))))))))
+
+     (define/public (on-popup) (void))
+     (define/public (starting-combo) (void))
+     (define/public (ending-combo) (void))
+     (define current-text "")
+     (define/public (set-combo-text t)
+       (set! current-text t))
+     (define/public (during-menu-click?) #f)
+
+     ;; ------------------------------------------------------------
+     ;; background
+
+     (define clear-bg? (and (not (memq 'transparent canvas-style))
+                            (not (memq 'no-autoclear canvas-style))))
+     (define bg-col (make-object color% "white"))
+     (define/public (get-canvas-background) (if (memq 'transparent canvas-style)
+                                                #f
+                                                bg-col))
+     (define/public (set-canvas-background col) (set! bg-col col))
+     (define/public (get-canvas-background-for-backing) (and clear-bg? bg-col))
+     (define/public (get-canvas-background-for-clearing)
+       (and clear-bg?
+            bg-col))
+
+     (define/public (reject-partial-update r) #f)
+
+     (define/public (on-scroll e) (void))
+
+     ;; ------------------------------------------------------------
+     ;; input
+
+     (define/override (definitely-wants-event? e)
+       (when (and wants-focus?
+                  (e . is-a? . mouse-event%)
+                  (send e button-down? 'left))
+         (set-focus))
+       (cond
+         [(is-panel?) #f]
+         [(and is-combo?
+               (e . is-a? . mouse-event%)
+               (send e button-down? 'left)
+               (on-menu-click? e))
+          #f]
+         [else #t]))
+
+     (define/override (handle-mouse m)
+       ;; only reached for combo-button clicks and panels
+       (when (and is-combo?
+                  (send m button-down? 'left)
+                  (on-menu-click? m))
+         (popup-combo)))
+
+     (define/private (on-menu-click? e)
+       (let ([xb (box 0)]
+             [yb (box 0)])
+         (get-client-size xb yb)
+         ((send e get-x) . > . (unbox xb))))
+
+     (define/override (can-accept-focus?)
+       wants-focus?)
+     (define/override (can-be-responder?)
+       (and wants-focus? (is-enabled-to-root?)))
+
+     (define/override (get-default-cursor)
+       (and is-combo? 'arrow))
+
+     (define/public (scroll x y)
+       (when (is-auto-scroll?)
+         (when (x . >= . 0) (scroll-pos h-scroller (floor (* x (scroll-range h-scroller)))))
+         (when (y . >= . 0) (scroll-pos v-scroller (floor (* y (scroll-range v-scroller)))))
+         (refresh-for-autoscroll)))
+
+     (define/override (get-virtual-h-pos)
+       (scroll-pos h-scroller))
+
+     (define/override (get-virtual-v-pos)
+       (scroll-pos v-scroller))
+
+     (define/public (set-resize-corner on?)
+       (void))
+
+     (define/public (get-backing-size xb yb)
+       (get-client-size xb yb))
+
+     (define/public (get-scaled-client-size)
+       (define xb (box 0))
+       (define yb (box 0))
+       (get-client-size xb yb)
+       (define s (get-canvas-backing-scale))
+       (values (inexact->exact (ceiling (* s (unbox xb))))
+               (inexact->exact (ceiling (* s (unbox yb))))))
+
+     (define/public (get-gl-client-size)
+       (get-scaled-client-size))
+
+     (define/public (is-flipped?) #t)
+
+     (define/public (resume-all-reg-blits) (void))
+     (define/public (register-collecting-blit x y w h on off on-x on-y off-x off-y) (void))
+     (define/public (unregister-collecting-blits) (void))
+     (define/public (draw-gc-background) (void)))))
+
+(define canvas-panel%
+  (class (panel-mixin canvas%)
+    (inherit get-virtual-h-pos
+             get-virtual-v-pos
+             get-content-view)
+
+    (define/override (is-panel?) #t)
+
+    (define/override (reset-dc-for-autoscroll)
+      ;; children are positioned relative to the scrolled origin
+      (super reset-dc-for-autoscroll))
+
+    (super-new)))

@@ -1,0 +1,321 @@
+#lang racket/base
+;; One `surface%` per top-level window: it owns the host window, the root view,
+;; the frame bitmap every view draws into, and the per-window input state
+;; (hover, mouse capture, popups). Keyboard focus lives in the frame (frame.rkt).
+;;
+;; Threading: host callbacks may run in atomic mode in any Racket thread (the
+;; macOS host calls them from inside `sendEvent:`), so `host-event` only
+;; queues work into the frame's eventspace; drawing and dispatch then run in
+;; that eventspace's handler thread, like every other racket/gui callback.
+(require racket/class
+         "local.rkt"
+         racket/draw
+         ffi/unsafe/atomic
+         "host.rkt"
+         "the-host.rkt"
+         "view.rkt"
+         "theme.rkt"
+         "../common/event.rkt"
+         "../common/queue.rkt")
+
+(provide (protect-out surface%
+                      render-view-tree))
+
+(define surface%
+  (class object%
+    (init-field frame            ; the wx frame%/dialog%
+                root)            ; root view = the frame's client area
+    (init [title ""] [x #f] [y #f] [w 100] [h 100] [dialog? #f] [style null])
+
+    (super-new)
+
+    (send root set-surface! this)
+
+    (define host-win
+      (send the-host make-window
+            (lambda (e) (host-event e))
+            #:title title #:x x #:y y #:w w #:h h
+            #:dialog? dialog? #:style style))
+
+    (define/public (get-host-window) host-win)
+
+    (define (es) (send frame get-eventspace))
+
+    ;; ------------------------------------------------------------
+    ;; rendering
+
+    (define bm #f)
+    (define bm-dc #f)
+    (define render-queued? #f)
+    (define dirty? #t)
+    (define render-count 0)
+
+    (define/public (invalidate)
+      ;; any thread, maybe atomic
+      (set! dirty? #t)
+      (unless render-queued?
+        (set! render-queued? #t)
+        (define e (es))
+        (unless (eventspace-shutdown? e)
+          (queue-refresh-event e (lambda () (render-now))))))
+
+    (define/public (get-render-count) render-count)
+    (define/public (get-bitmap) bm)
+
+    (define/public (render-now)
+      (set! render-queued? #f)
+      (when (and dirty? (send host-win is-shown?))
+        (set! dirty? #f)
+        (define-values (w h) (send host-win get-client-size))
+        (define s (send host-win get-backing-scale))
+        (define pw (max 1 w))
+        (define ph (max 1 h))
+        (unless (and bm
+                     (= (send bm get-width) pw)
+                     (= (send bm get-height) ph)
+                     (= (send bm get-backing-scale) s))
+          (set! bm (make-bitmap pw ph #f #:backing-scale s))
+          (set! bm-dc (send bm make-dc)))
+        (send bm-dc set-origin 0 0)
+        (send bm-dc set-clipping-region #f)
+        (send bm-dc set-background (T 'bg))
+        (send bm-dc clear)
+        (render-view-tree root bm-dc 0 0 (list 0 0 pw ph))
+        (send bm-dc set-origin 0 0)
+        (send bm-dc set-clipping-region #f)
+        (set! render-count (add1 render-count))
+        (send host-win present bm)))
+
+    ;; ------------------------------------------------------------
+    ;; host events
+
+    (define/public (host-event e)
+      ;; may be called in atomic mode from any thread
+      (define kind (hevent-kind e))
+      (case kind
+        [(expose) (invalidate)]
+        [(scale) (invalidate)]
+        [else
+         (define ev (es))
+         (unless (eventspace-shutdown? ev)
+           (queue-event ev (lambda () (dispatch-host-event e))))]))
+
+    (define/public (dispatch-host-event e)
+      (case (hevent-kind e)
+        [(resize) (send frame on-host-resize) (invalidate)]
+        [(move) (send frame on-host-move)]
+        [(close) (send frame on-host-close)]
+        [(activate) (send frame on-host-activate #t)]
+        [(deactivate) (send frame on-host-activate #f)
+                      (cancel-capture)]
+        [(mouse-down mouse-up mouse-move wheel) (dispatch-mouse e)]
+        [(mouse-leave) (set-hover #f e)]
+        [(key-down key-up) (dispatch-key e)]
+        [(text) (dispatch-text e)]
+        [else (void)]))
+
+    ;; ------------------------------------------------------------
+    ;; popups (menus, combo lists): while one is open it gets all input
+
+    (define popups null) ; top first
+    (define/public (push-popup p)
+      (set! popups (cons p popups))
+      (cancel-capture))
+    (define/public (pop-popup p)
+      (set! popups (remq p popups))
+      (invalidate))
+    (define/public (get-popups) popups)
+
+    ;; ------------------------------------------------------------
+    ;; mouse
+
+    (define hover-wx #f)
+    (define capture-wx #f)
+    (define buttons-down null)
+
+    (define/private (cancel-capture)
+      (set! capture-wx #f)
+      (set! buttons-down null))
+
+    (define/private (mods-of e sym) (and (memq sym (hevent-mods e)) #t))
+
+    (define/private (target-at x y)
+      (define v (view-find-at root x y 0 0
+                              (lambda (v) (and (send v get-hit?) (send v get-wx)))))
+      (and v (send v get-wx)))
+
+    (define/private (make-mouse wx type e l? m? r?)
+      (define-values (lx ly) (send wx window-point-to-view (hevent-x e) (hevent-y e)))
+      (new mouse-event%
+           [event-type type]
+           [left-down l?] [middle-down m?] [right-down r?]
+           [x (->long lx)] [y (->long ly)]
+           [shift-down (mods-of e 'shift)]
+           [control-down (mods-of e 'control)]
+           [meta-down (mods-of e 'meta)]
+           [alt-down (mods-of e 'alt)]
+           [caps-down (mods-of e 'caps)]
+           [time-stamp (hevent-time e)]))
+
+    (define/private (set-hover wx e)
+      (unless (eq? wx hover-wx)
+        (define old hover-wx)
+        (set! hover-wx wx)
+        (when (and old (not (send old skipping-enter-leave?)))
+          (send old deliver-mouse (make-mouse old 'leave e #f #f #f)))
+        (when (and wx (not (send wx skipping-enter-leave?)))
+          (send wx deliver-mouse (make-mouse wx 'enter e #f #f #f)))
+        (cursor-changed)))
+
+    (define/public (get-hover-wx) hover-wx)
+
+    (define/private (dispatch-mouse e)
+      (define x (hevent-x e))
+      (define y (hevent-y e))
+      (cond
+        [(pair? popups)
+         (send (car popups) handle-mouse e)]
+        [else
+         (define kind (hevent-kind e))
+         (define button (hevent-button e))
+         (case kind
+           [(mouse-down) (set! buttons-down (cons button (remq button buttons-down)))]
+           [(mouse-up) (set! buttons-down (remq button buttons-down))])
+         (define hit (target-at x y))
+         (define target (or capture-wx hit))
+         (unless capture-wx
+           (set-hover hit e))
+         (when (and (eq? kind 'mouse-down) (not capture-wx))
+           (set! capture-wx hit))
+         (when target
+           (define l? (and (memq 'left buttons-down) #t))
+           (define m? (and (memq 'middle buttons-down) #t))
+           (define r? (and (memq 'right buttons-down) #t))
+           (case kind
+             [(wheel) (dispatch-wheel target e)]
+             [else
+              (define type
+                (case kind
+                  [(mouse-down) (case button
+                                  [(right) 'right-down]
+                                  [(middle) 'middle-down]
+                                  [else 'left-down])]
+                  [(mouse-up) (case button
+                                [(right) 'right-up]
+                                [(middle) 'middle-up]
+                                [else 'left-up])]
+                  [else 'motion]))
+              ;; Mac convention: control-click is a right click
+              (define ctl-right? (and (eq? (system-type) 'macosx)
+                                      (mods-of e 'control)
+                                      (memq type '(left-down left-up))))
+              (define m (make-mouse target
+                                    (if ctl-right?
+                                        (if (eq? type 'left-down) 'right-down 'right-up)
+                                        type)
+                                    e
+                                    (and l? (not ctl-right?)) m? (or r? (and ctl-right? l?))))
+              (send target set-last-buttons l? m? r?)
+              (send target deliver-mouse m)]))
+         (when (and (eq? kind 'mouse-up) (null? buttons-down))
+           (set! capture-wx #f)
+           (set-hover (target-at x y) e))]))
+
+    (define/private (dispatch-wheel target e)
+      ;; wheel steps become key events, as on the other platforms
+      (define dy (hevent-dy e))
+      (define dx (hevent-dx e))
+      (define mode (send target get-wheel-steps-mode))
+      (define (steps d) (case mode
+                          [(fraction) (abs d)]
+                          [(integer) (max 1 (truncate (abs d)))]
+                          [else 1.0]))
+      (define (send-wheel code d)
+        (define k (make-key target code e))
+        (send k set-wheel-steps (exact->inexact (steps d)))
+        (deliver-key-to target k))
+      (unless (zero? dy)
+        (send-wheel (if (positive? dy) 'wheel-up 'wheel-down) dy))
+      (unless (zero? dx)
+        (send-wheel (if (positive? dx) 'wheel-left 'wheel-right) dx)))
+
+    ;; ------------------------------------------------------------
+    ;; keyboard
+
+    (define/private (make-key wx code e)
+      (define-values (lx ly) (if (and (hevent-x e) wx)
+                                 (send wx window-point-to-view (hevent-x e) (hevent-y e))
+                                 (values 0 0)))
+      (new key-event%
+           [key-code code]
+           [shift-down (mods-of e 'shift)]
+           [control-down (mods-of e 'control)]
+           [meta-down (mods-of e 'meta)]
+           [alt-down (mods-of e 'alt)]
+           [caps-down (mods-of e 'caps)]
+           [x (->long lx)] [y (->long ly)]
+           [time-stamp (hevent-time e)]))
+
+    (define/private (key-target)
+      (or (send frame get-focus-wx) frame))
+
+    (define/private (deliver-key-to wx k)
+      (cond
+        [(pair? popups) (send (car popups) handle-key k)]
+        [else (send wx deliver-key k)]))
+
+    (define/private (dispatch-key e)
+      (define wx (key-target))
+      (define k (make-key wx (hevent-key e) e))
+      (define other (hevent-other-key e))
+      (when (and other (not (equal? other (hevent-key e))))
+        (send k set-other-shift-key-code other))
+      (when (eq? (hevent-kind e) 'key-up)
+        (send k set-key-release-code (send k get-key-code))
+        (send k set-key-code 'release))
+      (deliver-key-to wx k))
+
+    (define/private (dispatch-text e)
+      (define wx (key-target))
+      (for ([c (in-string (hevent-text e))])
+        (define k (make-key wx c (struct-copy hevent e [mods null])))
+        (deliver-key-to wx k)))
+
+    ;; ------------------------------------------------------------
+    ;; cursor
+
+    (define/public (cursor-changed)
+      (define wx (or capture-wx hover-wx))
+      (define c (and wx (send wx get-effective-cursor)))
+      (define sym (or (and c (send (send c get-driver) get-standard))
+                      (and wx (send wx get-default-cursor))
+                      'arrow))
+      (send host-win set-cursor sym))))
+
+(define (->long v) (inexact->exact (floor v)))
+
+;; Draw view `v` (whose superview origin is at ox, oy in root coordinates)
+;; clipped to `clip` = (list l t r b) in root coordinates.
+(define (render-view-tree v dc ox oy clip)
+  (unless (send v is-hidden?)
+    (define vx (+ ox (send v get-x)))
+    (define vy (+ oy (send v get-y)))
+    (define vw (send v get-width))
+    (define vh (send v get-height))
+    (define c (if (get-field clips? v)
+                  (list (max (car clip) vx)
+                        (max (cadr clip) vy)
+                        (min (caddr clip) (+ vx vw))
+                        (min (cadddr clip) (+ vy vh)))
+                  clip))
+    (when (and (< (car c) (caddr c))
+               (< (cadr c) (cadddr c)))
+      (when (get-field draw-proc v)
+        (send dc set-origin vx vy)
+        (send dc set-clipping-rect
+              (- (car c) vx) (- (cadr c) vy)
+              (- (caddr c) (car c)) (- (cadddr c) (cadr c)))
+        (reset-dc! dc)
+        (send v draw dc))
+      (for ([sv (in-list (send v get-subviews))])
+        (render-view-tree sv dc vx vy c)))))

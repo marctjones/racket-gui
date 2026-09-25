@@ -1,0 +1,162 @@
+#lang racket/base
+;; In-window overlays: popups float above a top-level window's views and take
+;; all of its input while open (menus, choice lists, combo lists). Each popup
+;; is a view added on top of the surface's root view and an input handler
+;; pushed on the surface's popup stack (surface.rkt).
+(require racket/class
+         racket/draw
+         "local.rkt"
+         "view.rkt"
+         "theme.rkt"
+         "host.rkt")
+
+(provide (protect-out popup%
+                      list-popup%
+                      show-list-popup
+                      ITEM-H))
+
+(define ITEM-H 28)
+(define PAD 4)
+
+(define popup%
+  (class object%
+    (init-field surface)
+    (field [view (new view% [draw-proc (lambda (dc w h) (draw dc w h))])])
+    (super-new)
+    (send view set-clips? #t)
+
+    (define open? #f)
+    (define/public (is-open?) open?)
+
+    (define/public (open x y w h)
+      ;; keep the popup inside the window
+      (define root (get-field root surface))
+      (define rw (send root get-width))
+      (define rh (send root get-height))
+      (define nx (max 0 (min x (- rw w))))
+      (define ny (if (> (+ y h) rh)
+                     (max 0 (- rh h))
+                     y))
+      (send view set-frame nx ny (min w rw) (min h rh))
+      (send root add-subview view)
+      (set! open? #t)
+      (send surface push-popup this))
+
+    (define/public (close)
+      (when open?
+        (set! open? #f)
+        (send view remove-from-superview)
+        (send surface pop-popup this)
+        (on-close)))
+
+    (define/public (on-close) (void))
+
+    (define/public (draw dc w h)
+      (fill-rrect dc 0 0 w h 6 (T 'menu))
+      (stroke-rrect dc 0 0 w h 6 (T 'menu-border)))
+
+    ;; e is an hevent in root coordinates
+    (define/public (handle-mouse e)
+      (define-values (lx ly) (send view from-root (hevent-x e) (hevent-y e)))
+      (define inside? (and (<= 0 lx) (< lx (send view get-width))
+                           (<= 0 ly) (< ly (send view get-height))))
+      (if inside?
+          (mouse-inside (hevent-kind e) lx ly e)
+          (mouse-outside (hevent-kind e) e)))
+    (define/public (mouse-inside kind x y e) (void))
+    (define/public (mouse-outside kind e)
+      (when (eq? kind 'mouse-down)
+        (close)))
+    ;; k is a key-event%
+    (define/public (handle-key k)
+      (when (eq? (send k get-key-code) 'escape)
+        (close)))))
+
+;; A vertical list of strings; `on-select` receives the index or #f.
+(define list-popup%
+  (class popup%
+    (init-field items on-select [selected #f] [font control-font])
+    (inherit-field view)
+    (inherit close)
+    (define hot (or selected 0))
+    (define top 0)          ; first visible item
+    (define chosen #f)
+    (define armed? #f)      ; a release selects only after a press or a move inside
+    (super-new)
+
+    (define/private (visible-count)
+      (max 1 (quotient (- (send view get-height) (* 2 PAD)) ITEM-H)))
+
+    (define/override (draw dc w h)
+      (super draw dc w h)
+      (for ([s (in-list items)]
+            [i (in-naturals)]
+            #:when (<= top i (+ top (visible-count) -1)))
+        (define y (+ PAD (* (- i top) ITEM-H)))
+        (when (= i hot)
+          (fill-rrect dc 4 y (- w 8) ITEM-H 4 (T 'sub-hover)))
+        (when (and selected (= i selected))
+          (fill-rrect dc 4 (+ y 8) 3 (- ITEM-H 16) 1.5 (T 'accent)))
+        (draw-text-in dc s 14 (+ y (/ (- ITEM-H (let-values ([(tw th td ta) (text-size s font)]) th)) 2))
+                      (T 'text) font)))
+
+    (define/private (index-at y)
+      (define i (+ top (quotient (- y PAD) ITEM-H)))
+      (and (<= 0 i (sub1 (length items))) (>= y PAD) i))
+
+    (define/override (mouse-inside kind x y e)
+      (case kind
+        [(mouse-move mouse-down)
+         (when (eq? kind 'mouse-down) (set! armed? #t))
+         (define i (index-at y))
+         (when (and i (not (= i hot)))
+           (set! armed? #t)
+           (set! hot i)
+           (send view set-needs-display))]
+        [(mouse-up)
+         (define i (index-at y))
+         (when (and i armed?) (choose i))]
+        [(wheel)
+         (scroll-by (if (positive? (hevent-dy e)) -1 1))]
+        [else (void)]))
+
+    (define/private (scroll-by d)
+      (define n (length items))
+      (set! top (max 0 (min (- n (visible-count)) (+ top d))))
+      (send view set-needs-display))
+
+    (define/private (choose i)
+      (set! chosen i)
+      (close))
+
+    (define/override (on-close)
+      (on-select chosen))
+
+    (define/override (handle-key k)
+      (define n (length items))
+      (case (send k get-key-code)
+        [(escape) (close)]
+        [(up) (set! hot (max 0 (sub1 hot))) (ensure-visible)]
+        [(down) (set! hot (min (sub1 n) (add1 hot))) (ensure-visible)]
+        [(#\return #\space #\u3) (choose hot)]
+        [else (void)]))
+
+    (define/private (ensure-visible)
+      (cond
+        [(< hot top) (set! top hot)]
+        [(>= hot (+ top (visible-count))) (set! top (add1 (- hot (visible-count))))])
+      (send view set-needs-display))))
+
+;; x, y: root coordinates of the popup's top-left; w: minimum width
+(define (show-list-popup surface items x y w on-select
+                         #:selected [selected #f]
+                         #:font [font control-font])
+  (define text-w (for/fold ([m 0]) ([s (in-list items)])
+                   (define-values (tw th td ta) (text-size s font))
+                   (max m tw)))
+  (define pw (max w (+ text-w 40)))
+  (define ph (+ (* 2 PAD) (* ITEM-H (length items))))
+  (define p (new list-popup% [surface surface] [items items] [on-select on-select]
+                 [selected selected] [font font]))
+  (send p open x y pw ph)
+  p)

@@ -1,0 +1,144 @@
+#lang racket/base
+;; Scripted input and pixel probes for the skia platform, for tests.
+;; Works with the headless host (PLT_SKIA_HOST=headless): events are injected
+;; exactly where a real host would deliver them, and the frame a window last
+;; presented is available as a bitmap.
+;;
+;; The environment must select the platform before racket/gui is instantiated:
+;;   PLT_GUI_BACKEND=skia PLT_SKIA_HOST=headless racket test.rkt
+;; or use `(require mred/private/wx/skia/headless-env)` as the first require.
+(require racket/class
+         racket/draw
+         "host.rkt"
+         "the-host.rkt"
+         "../common/queue.rkt")
+
+(provide skia-host-kind
+         skia-windows
+         find-skia-window
+         skia-window-title
+         skia-window-size
+         pump-events
+         skia-click
+         skia-mouse
+         skia-key
+         skia-type
+         skia-wheel
+         skia-close
+         skia-resize
+         skia-snapshot
+         skia-save-png
+         skia-pixel
+         skia-frame-count)
+
+(define (skia-host-kind) host-kind)
+
+(define (check-headless who)
+  (unless (eq? host-kind 'headless)
+    (error who "needs the headless host (PLT_SKIA_HOST=headless); current host: ~a" host-kind)))
+
+;; shown windows, front-most first
+(define (skia-windows)
+  (check-headless 'skia-windows)
+  (send the-host get-windows))
+
+(define (skia-window-title w) (send w get-title))
+(define (skia-window-size w)
+  (define-values (cw ch) (send w get-client-size))
+  (values cw ch))
+
+;; find a shown window by title (string or regexp); waits for events first
+(define (find-skia-window title #:wait [wait 2.0])
+  (define deadline (+ (current-inexact-milliseconds) (* 1000 wait)))
+  (let loop ()
+    (pump-events)
+    (or (for/first ([w (in-list (skia-windows))]
+                    #:when (if (regexp? title)
+                               (regexp-match? title (send w get-title))
+                               (equal? title (send w get-title))))
+          w)
+        (and (< (current-inexact-milliseconds) deadline)
+             (begin (sleep 0.01) (loop))))))
+
+;; Handle every queued event of the current eventspace (including repaints),
+;; until the queue stays empty. Must run in the eventspace's handler thread
+;; (e.g. the main thread for the main eventspace).
+(define (pump-events [rounds 3])
+  (let loop ([idle 0])
+    (cond
+      [(yield) (loop 0)]
+      [(< idle rounds)
+       (sync/timeout 0.005 (system-idle-evt))
+       (loop (add1 idle))]
+      [else (void)])))
+
+(define (ev kind x y #:button [button #f] #:buttons [buttons null] #:mods [mods null]
+            #:key [key #f] #:other-key [other #f] #:text [text #f]
+            #:dx [dx 0] #:dy [dy 0] #:clicks [clicks 1])
+  (hevent kind x y button buttons mods key other text dx dy clicks (current-milliseconds)))
+
+(define (skia-mouse w kind x y #:button [button 'left] #:mods [mods null])
+  (send w inject (ev kind x y #:button button #:mods mods))
+  (pump-events))
+
+;; press and release at x, y (window client points)
+(define (skia-click w x y #:button [button 'left] #:mods [mods null])
+  (send w inject (ev 'mouse-move x y #:mods mods))
+  (send w inject (ev 'mouse-down x y #:button button #:mods mods))
+  (send w inject (ev 'mouse-up x y #:button button #:mods mods))
+  (pump-events))
+
+;; a key press (and release): key is a char or a racket key-code symbol
+(define (skia-key w key #:mods [mods null] #:release? [release? #t])
+  (send w inject (ev 'key-down #f #f #:key key #:mods mods))
+  (when release?
+    (send w inject (ev 'key-up #f #f #:key key #:mods mods)))
+  (pump-events))
+
+;; type a string, one key event per character
+(define (skia-type w str)
+  (for ([c (in-string str)])
+    (send w inject (ev 'key-down #f #f #:key c))
+    (send w inject (ev 'key-up #f #f #:key c)))
+  (pump-events))
+
+(define (skia-wheel w x y dy #:dx [dx 0])
+  (send w inject (ev 'wheel x y #:dy dy #:dx dx))
+  (pump-events))
+
+;; the user clicks the window's close box
+(define (skia-close w)
+  (send w inject (ev 'close 0 0))
+  (pump-events))
+
+(define (skia-resize w nw nh)
+  (send w set-client-size nw nh)
+  (pump-events))
+
+(define (skia-frame-count w) (send w get-frame-count))
+
+;; the last presented frame, as a new bitmap (at the window's backing scale)
+(define (skia-snapshot w)
+  (pump-events)
+  (define bm (send w get-frame))
+  (and bm
+       (let* ([s (send bm get-backing-scale)]
+              [copy (make-bitmap (send bm get-width) (send bm get-height) #f
+                                 #:backing-scale s)]
+              [dc (send copy make-dc)])
+         (send dc draw-bitmap bm 0 0)
+         copy)))
+
+(define (skia-save-png w path)
+  (define bm (skia-snapshot w))
+  (and bm (send bm save-file path 'png #:unscaled? #t)))
+
+;; color at client point x, y of the last presented frame: (list r g b)
+(define (skia-pixel w x y)
+  (define bm (send w get-frame))
+  (and bm
+       (let* ([s (send bm get-backing-scale)]
+              [px (bytes 0 0 0 0)])
+         (send bm get-argb-pixels (inexact->exact (floor (* s x))) (inexact->exact (floor (* s y)))
+               1 1 px #:unscaled? #t)
+         (list (bytes-ref px 1) (bytes-ref px 2) (bytes-ref px 3)))))
