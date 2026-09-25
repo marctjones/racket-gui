@@ -110,6 +110,9 @@
       (unless (eq? shown? (and on? #t))
         (set! shown? (and on? #t))
         (when on? (fit-screen!))
+        ;; a hidden window's frame is not presented again (its program, and the memory
+        ;; behind the bitmap, may be gone: an app's custodian shut down)
+        (unless on? (set! frame #f))
         (send host note-window this on?)
         (when on? (notify 'expose))))
     (define/public (is-shown?) shown?)
@@ -169,6 +172,7 @@
         [else (send win set-active! #f)
               (when (eq? grab win) (set! grab #f))
               (when (pair? windows) (activate-window (car windows)))
+              (set! last-frame #f)
               (void (thread (lambda () (composite!))))]))
     (define/public (activate-window win)
       (for ([o (in-list windows)] #:unless (eq? o win)) (send o set-active! #f))
