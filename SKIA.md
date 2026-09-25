@@ -34,7 +34,13 @@ focus: an accessory application without Dock icon or menu bar, windows ordered i
 without becoming key; set by the live tests and the performance harness), `PLT_SKIA_TRACE=1` prints every host event as it is
 dispatched; `PLT_SKIA_CONTROL_FONT` overrides the control font face;
 `PLT_SKIA_HEADLESS_SIZE=WxH`, `PLT_SKIA_HEADLESS_SCALE` and `PLT_SKIA_DARK=1`
-configure the headless screen.
+configure the headless screen. GPU window surfaces (see below) are on by default
+with racket/draw on Skia on macOS and iOS: `PLT_SKIA_GPU=0` turns them off (CPU
+frames); `PLT_SKIA_GPU=1` also gives the headless host offscreen Metal frames on
+macOS (so tests run the GPU path); `PLT_SKIA_GPU_SYNC=1` waits for the GPU at each
+present (so `present_ms` includes GPU time); `PLT_SKIA_METAL_TRACE=1` prints each
+Metal present's timing; `PLT_SKIA_METAL_VSYNC=1` turns the Metal layer's display
+sync back on; `PLT_SKIA_IOS_FPS` overrides the iOS refresh rate used for pacing.
 
 ## Design
 
@@ -48,6 +54,8 @@ racket/gui (mred/private/*.rkt, wxme)          unchanged
     surface.rkt  per top-level window: renders the view tree into one bitmap,
                  presents it through the host, dispatches input (hover, mouse
                  capture, popups; keyboard focus is in the frame)
+    gpu.rkt      GPU window surfaces: when to use them; racket/draw's GPU API
+    metal-cocoa.rkt  macOS: the Metal device/context and a CAMetalLayer per window
     frame.rkt dialog.rkt panel.rkt group-panel.rkt tab-panel.rkt canvas.rkt
     dc.rkt (backing-dc% over a bitmap) item.rkt button.rkt check-box.rkt
     radio-box.rkt choice.rkt list-box.rkt message.rkt slider.rkt gauge.rkt
@@ -88,6 +96,32 @@ racket/gui (mred/private/*.rkt, wxme)          unchanged
   copying it, where a new CGImage per frame cost a ~5 ms commit for a
   1600x1200-pixel window. `PLT_SKIA_PRESENT=cgimage` selects the old CGImage
   path.
+* **GPU window surfaces** (macOS and iOS, racket/draw on Skia). The frame
+  bitmap is a Skia GPU surface on Metal (racket/draw's `unsafe/skia-gpu.rkt`
+  `gpu-bitmap%`), made by the host (`make-frame-bitmap`); the surface renders
+  into it exactly as into a CPU bitmap (same dirty rectangles, same
+  `bitmap-dc%`), and the host copies it, on the GPU, into the next drawable of
+  the window's `CAMetalLayer`. The frame stays a retained offscreen surface
+  (rather than drawing into the drawable) because drawables rotate (each would
+  need the dirty regions of the frames it missed), are not readable, and a full
+  GPU copy costs ~0.2 ms. Controls, text and editors are rasterized by the GPU;
+  canvases keep CPU backing bitmaps (programs read and write them), and only
+  the part of a canvas inside the dirty rectangle is uploaded. Everything that
+  reads a frame's pixels (tests, snapshots, `get-argb-pixels`) is an explicit
+  readback in racket/draw. A partial repaint of a GPU frame is clipped with
+  `call-with-gpu-bitmap-clip` (Ganesh skips ordinary clips around
+  rounded-rectangle fills whose anti-aliasing reaches a pixel outside them,
+  which would accumulate outside the repainted rectangle). **Frame pacing**:
+  Core Animation takes at most one drawable per display refresh, and a blocked
+  `nextDrawable` blocks the OS thread, i.e. every Racket thread; so the host
+  reports `present-delay` and the render thread sleeps (a Racket sleep) until
+  one refresh after the previous present began, minus its last render time,
+  before rendering — frames carry the latest changes and nothing blocks.
+  Threading: all Racket threads of a place run on one OS thread, the only user
+  of the process's `GrDirectContext` (on iOS, RacketHost.m's helper thread
+  hands it over after shader warm-up). Falls back to CPU frames with
+  `PLT_SKIA_GPU=0`, the Cairo backend, no Metal device, or when a GPU frame
+  cannot be allocated; the headless host is CPU unless `PLT_SKIA_GPU=1`.
 * **Input.** Hosts call a per-window handler with `hevent`s (possibly in atomic
   mode, e.g. from inside `sendEvent:`); the surface queues them into the
   window's eventspace, where it hit-tests the views, tracks hover and mouse
@@ -133,7 +167,11 @@ share one screen, as on iOS), `show-keyboard`, `wake!`.
 `set-position` / `get-position` (client top-left, screen points, y down),
 `get-backing-scale`, `present` (a racket/draw bitmap at the backing scale),
 `activate`, `set-min-size` / `set-max-size`, `set-cursor` (a symbol), minimize /
-maximize / fullscreen, `destroy`. Input flows the other way as `hevent`s
+maximize / fullscreen, `destroy`. Optional (the surface checks for them):
+`make-frame-bitmap` (w h scale → a GPU frame bitmap, or `#f` for a CPU one),
+`can-render?` (iOS: not while the app may not use the GPU; the surface keeps
+what is dirty and retries), `present-delay` (ms until the next frame, for frame
+pacing). Input flows the other way as `hevent`s
 (`mouse-down` `mouse-up` `mouse-move` `mouse-leave` `wheel` `key-down` `key-up`
 `text` `resize` `move` `close` `activate` `deactivate` `expose` `scale`).
 
@@ -153,8 +191,13 @@ does), because AppKit may run its live-resize loop inside it; on each
 `windowDidResize:` of a live resize the surface runs the eventspace's queued
 work (resize, layout, repaints) with `constrained-reply` and presents, so the
 content follows the resize. Each window is an NSWindow whose content
-view is a flipped, layer-backed NSView; `present` makes a CGImage from the frame
-and sets it as the layer's contents. A small application menu (Hide, Quit)
+view is a flipped NSView. With GPU window surfaces the view hosts a
+`CAMetalLayer` (BGRA8, opaque, 3 drawables, display sync off: windowed Core
+Animation compositing does not tear, and with sync on each present waited for a
+refresh) and `present` copies the GPU frame into its next drawable (with
+`presentsWithTransaction` and a synchronous GPU flush during a live resize, so
+the content stays in step with the window); otherwise the view is layer-backed
+and the frame is shown through IOSurfaces as described above. A small application menu (Hide, Quit)
 is installed; the program's menus are in its windows.
 
 ## Tests
@@ -181,7 +224,7 @@ own event loops can be driven.
 | games-test | games/mines, same, lights-out, blackjack (pasteboard cards with animation) |
 | apps-test | the guide's hello, the canvas sample, a text% notepad, pict, 2htdp/universe big-bang, slideshow, plot-frame |
 | drracket-test | DrRacket starts, runs a typed program (Cmd-R), evaluates in the REPL, opens a menu |
-| present-cocoa-test | macOS: both ways of turning a frame into a CGImage give the same pixels; IOSurface presentation after partial updates shows exactly the frame |
+| present-cocoa-test | macOS: both ways of turning a frame into a CGImage give the same pixels; IOSurface presentation after partial updates shows exactly the frame; a Metal window's GPU frame (with a partial repaint) equals the same drawing on a CPU bitmap |
 | redraw-test | incremental redraw: changes repaint only their views' areas, and the frame equals a full redraw after label, check box, canvas, typing, relayout, list scrolling, popup and resize changes |
 | metrics-test | `PLT_SKIA_METRICS`: input, frame, memory, first-frame records and the summarizer |
 | clipboard-cocoa-test | macOS: clipboard images through the host on a private pasteboard (PNG round trip, TIFF-only images from other applications, text) |
@@ -192,7 +235,7 @@ own event loops can be driven.
 | live-ime-test | macOS, `PLT_SKIA_LIVE=1` only: the view's NSTextInputClient (marked text, commit, candidate-window rectangle) and a dead key (Option-e, e -> é) with real key events |
 | live-dnd-test | macOS, `PLT_SKIA_LIVE=1` only: a file dropped on the view (dragging info on a private pasteboard) reaches the canvas's `on-drop-file` |
 | live-resize-test | macOS, `PLT_SKIA_LIVE=1` only: a resize in atomic mode at a retry point (as in AppKit's live-resize loop) lays out, repaints and presents before returning |
-| metrics-harness / metrics-scenarios / guibench | not tests: the performance comparison (see Performance) |
+| metrics-harness / metrics-scenarios / guibench | not tests: the performance comparison (see Performance); backends `skia` (GPU surfaces), `skia-cpu`, `skia-before`, `native` |
 
 ## Metrics (`PLT_SKIA_METRICS=<file>`)
 
@@ -213,7 +256,7 @@ first frame and to interactive, peak RSS/footprint/Racket memory, GC ms).
 |---|---|
 | `start` | `t`=0, `pid`, `os`, `arch`, `vm`, `since_process_start_ms` (ms from process start to this record: iOS host `app_elapsed_ms` = since `main()`; macOS `proc_pid_rusage` start time; Linux `/proc/self/stat`; null if unknown), `wall_ms` (epoch ms), `host` (`PLT_SKIA_HOST` or `"default"`), `draw_backend` (`PLT_DRAW_BACKEND` or `"default"`) |
 | `mem` | every second and at exit: `t`, `rss_kb` (resident size: `task_info(MACH_TASK_BASIC_INFO)` on macOS/iOS, `/proc/self/statm` on Linux), `footprint_kb` (macOS/iOS physical footprint, what iOS's memory limit counts; null elsewhere), `racket_kb` (`current-memory-use`), `gc_ms` (`current-gc-milliseconds`, cumulative), `cpu_ms` (`current-process-milliseconds`) |
-| `frame` | one per presented frame: `t` (render start), `win` (window id), `title`, `w`, `h` (points), `render_ms` (drawing the view tree into the window bitmap), `present_ms` (the host's present: CGImage + layer contents on macOS; pixel copy or Metal draw + drawable present on iOS; nothing headless), `frame_ms` (= render + present), `area` (fraction of the window repainted), `since_prev_ms` (from this window's previous present to this one, null for its first), `late_16`/`late_8` (`frame_ms` over 16.7 / 8.3 ms) |
+| `frame` | one per presented frame: `t` (render start), `win` (window id), `title`, `w`, `h` (points), `render_ms` (drawing the view tree into the window bitmap), `present_ms` (the host's present: with GPU surfaces on macOS and iOS, taking the next drawable + the GPU copy of the frame(s) + flush + drawable present, without waiting for the GPU unless `PLT_SKIA_GPU_SYNC=1`, and without the frame-pacing wait, which comes before rendering; with CPU frames, IOSurface copy or CGImage + layer contents on macOS, pixel upload or CGImage on iOS; nothing headless), `frame_ms` (= render + present), `area` (fraction of the window repainted), `since_prev_ms` (from this window's previous present to this one, null for its first), `late_16`/`late_8` (`frame_ms` over 16.7 / 8.3 ms) |
 | `input` | one per input event (`kind`: `mouse-down` `mouse-up` `mouse-move` `wheel` `key-down` `key-up` `text`), written when it is resolved: `id`, `t` (reached the platform), `dispatch_ms` (until the program's handlers returned), `present_t` (when the host's present returned for the first frame whose rendering started after the dispatch finished), `latency_ms` (= `present_t` - `t`, "input to photon" as far as the process can see it). Events that led to no frame within 2 s have `present_t` and `latency_ms` null |
 | `first-frame` | `t`, `since_process_start_ms`: the first frame presented |
 | `interactive` | `t`, `since_process_start_ms`: the first moment after the first frame when every Racket thread was idle (`system-idle-evt`) |
@@ -348,9 +391,12 @@ live macOS tests (`PLT_SKIA_LIVE=1`).
 
 ## Limits (current)
 
-* The frame is a raster bitmap (Skia on the CPU); on macOS its dirty rows are
-  copied into an IOSurface, on iOS it is drawn into a Metal drawable (or a
-  CGImage). No GPU rendering of the widgets themselves.
+* GPU window surfaces exist only for Metal (macOS, iOS). Linux (and the
+  headless host by default) render on the CPU; Ganesh's GL and Vulkan back ends
+  (`gr_direct_context_make_gl`/`_vulkan`, an EGL or Vulkan swapchain surface in
+  a Wayland/X11 host) are the future work there. Canvases' backing stores stay
+  CPU bitmaps (uploaded in their dirty part). A lost Metal device (eGPU
+  unplugged) is not handled.
 * Files dragged onto a window (macOS: the host's view takes file URLs) go to
   `on-drop-file` of the window under the drop point or the nearest parent that
   accepts dropped files (`accept-drop-files`). No native file/print dialogs, no OpenGL

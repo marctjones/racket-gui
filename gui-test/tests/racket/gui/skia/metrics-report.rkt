@@ -45,6 +45,7 @@
   (define frames (of "frame"))
   (define ft (map (lambda (r) (hash-ref r 'frame_ms)) frames))
   (define rt (map (lambda (r) (hash-ref r 'render_ms)) frames))
+  (define pt (filter real? (map (lambda (r) (hash-ref r 'present_ms #f)) frames)))
   (define gaps (filter real? (map (lambda (r) (hash-ref r 'since_prev_ms #f)) frames)))
   (define mem (of "mem"))
   (define (peak key) (let ([v (filter real? (map (lambda (r) (hash-ref r key #f)) mem))])
@@ -65,6 +66,11 @@
    'frames (length frames)
    'frame_ms (stats ft)
    'render_ms (stats rt)
+   'present_ms (stats pt)
+   ;; process CPU time (all threads) from the first to the last memory record, per frame
+   'cpu_ms_per_frame (let ([cpu (filter real? (map (lambda (r) (hash-ref r 'cpu_ms #f)) mem))])
+                       (and (>= (length cpu) 2) (pair? frames)
+                            (/ (- (last cpu) (first cpu)) (exact->inexact (length frames)))))
    'frame_interval_ms (stats gaps)
    'frames_over_8_3 (count (lambda (x) (> x 8.3)) ft)
    'frames_over_16_7 (count (lambda (x) (> x 16.7)) ft)
@@ -95,6 +101,7 @@
   (printf " frames: ~a\n" (hash-ref h 'frames))
   (print-stats "frame (render+present)" (hash-ref h 'frame_ms))
   (print-stats "render" (hash-ref h 'render_ms))
+  (print-stats "present" (hash-ref h 'present_ms))
   (print-stats "interval" (hash-ref h 'frame_interval_ms))
   (printf "  over 8.3 ms: ~a, over 16.7 ms: ~a, hitches over 50 ms: ~a, over 100 ms: ~a\n"
           (hash-ref h 'frames_over_8_3) (hash-ref h 'frames_over_16_7)
@@ -102,6 +109,7 @@
   (printf " first frame: ~a ms (~a ms since process start); interactive: ~a ms (~a ms since process start)\n"
           (fmt (hash-ref h 'first_frame_ms)) (fmt (hash-ref h 'first_frame_since_process_start_ms))
           (fmt (hash-ref h 'interactive_ms)) (fmt (hash-ref h 'interactive_since_process_start_ms)))
+  (printf " process CPU per frame: ~a ms\n" (fmt (hash-ref h 'cpu_ms_per_frame)))
   (printf " peak RSS: ~a KB, peak footprint: ~a KB, peak Racket memory: ~a KB, GC: ~a ms\n"
           (fmt (hash-ref h 'peak_rss_kb)) (fmt (hash-ref h 'peak_footprint_kb))
           (fmt (hash-ref h 'peak_racket_kb)) (fmt (hash-ref h 'gc_ms))))
