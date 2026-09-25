@@ -38,6 +38,9 @@
 (define app-clip-get-png (ffi "app_clipboard_get_png" (_fun (n : (_ptr o _int)) -> (p : _pointer) -> (values p n))
                               (lambda () (values #f 0))))
 (define app-clip-count (ffi "app_clipboard_change_count" (_fun -> _long) (lambda () 0)))
+(define app-marked-text (ffi "app_marked_text" (_fun (l : (_ptr o _int)) (n : (_ptr o _int)) -> (p : _pointer) -> (values p l n))
+                             (lambda () (values #f 0 0))))
+(define app-set-caret (ffi "app_set_caret_rect" (_fun _double _double _double _double -> _void) (lambda args (void))))
 ;; GPU path (Skia on Metal): a canvas over the next drawable, or #f
 (define app-gpu-available (ffi "app_gpu_available" (_fun -> _int) (lambda () 0)))
 (define app-gpu-begin (ffi "app_gpu_begin_frame" (_fun _double _double _double -> _pointer) (lambda args #f)))
@@ -118,7 +121,7 @@
     (define/public (set-position nx ny) (void))
     (define/public (get-position) (values x y))
     (define/public (get-backing-scale) (send host backing-scale))
-    (define/public (present bm)
+    (define/public (present bm [rects #f])
       (set! frame bm)
       (send host composite!))
     (define/public (activate) (send host activate-window this))
@@ -130,6 +133,7 @@
     (define/public (set-min-size mw mh) (void))
     (define/public (set-max-size mw mh) (void))
     (define/public (set-cursor c) (void))
+    (define/public (set-text-caret x y w h) (send host set-text-caret this x y w h))
     (define/public (set-modified on?) (void))
     (define/public (minimize on?) (void))
     (define/public (maximize on?) (void))
@@ -338,6 +342,13 @@
                 (deliver win (hevent 'key-down #f #f #f null mods k k #f 0 0 0 now))
                 (deliver win (hevent 'key-up #f #f #f null mods k k #f 0 0 0 now))])))]
         [(= t EV_HOME) (home-handler)]
+        [(= t EV_MARKED)
+         ;; the composition changed: its text and selection come from the shim
+         (define-values (p l n) (app-marked-text))
+         (define str (if p (begin0 (cast p _pointer _string/utf-8) (app-free p)) ""))
+         (define win (and (pair? windows) (car windows)))
+         (when win
+           (deliver win (hevent 'marked l n #f null null #f #f str 0 0 0 now)))]
         [else (void)]))
 
     ;; scripted input: (inject! type #:key #:mods #:x #:y #:dx #:dy #:pad), as if from UIKit
@@ -406,6 +417,10 @@
     (define/public (dark-mode?) #f)
     (define/public (single-surface?) #t)
     (define/public (show-keyboard on?) (app-kb (if on? 1 0)))
+    ;; where the text caret is (window points of the front window), for the input method's candidates
+    (define/public (set-text-caret win x y w h)
+      (define-values (wx wy) (if win (send win get-position) (values 0 0)))
+      (app-set-caret (exact->inexact (+ wx x)) (exact->inexact (+ wy y)) (exact->inexact w) (exact->inexact h)))
     (define/public (wake!) (void))
     (define/public (stage! s) (app-stage s))))
 
