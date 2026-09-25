@@ -16,11 +16,13 @@
          "view.rkt"
          "theme.rkt"
          "metrics.rkt"
+         (only-in "gpu.rkt" call-with-gpu-bitmap-clip)
          "marked.rkt"
          "../common/event.rkt"
          "../common/queue.rkt"
          "../common/freeze.rkt"
-         (only-in "../common/local.rkt" get-driver))
+         (only-in "../common/local.rkt" get-driver)
+         (only-in racket/draw/private/local release-bitmap-storage))
 
 (provide (protect-out surface%
                       render-view-tree))
@@ -198,13 +200,21 @@
                           #:when (and (< (vector-ref c 0) (vector-ref c 2))
                                       (< (vector-ref c 1) (vector-ref c 3))))
                 c)))
+        (define whole? (and (= 1 (length rects)) (equal? (car rects) (vector 0 0 pw ph))))
         (for ([r (in-list rects)])
           (define-values (l t rr b) (values (vector-ref r 0) (vector-ref r 1) (vector-ref r 2) (vector-ref r 3)))
-          (send bm-dc set-origin 0 0)
-          (send bm-dc set-clipping-rect l t (- rr l) (- b t))
-          (send bm-dc set-background (T 'bg))
-          (send bm-dc clear)
-          (render-view-tree root bm-dc 0 0 (list l t rr b)))
+          (define (paint)
+            (send bm-dc set-origin 0 0)
+            (send bm-dc set-clipping-rect l t (- rr l) (- b t))
+            (send bm-dc set-background (T 'bg))
+            (send bm-dc clear)
+            (render-view-tree root bm-dc 0 0 (list l t rr b)))
+          (if (and bm-from-host? (not whole?))
+              ;; a GPU frame: keep the repaint strictly inside the rectangle (gpu.rkt)
+              (call-with-gpu-bitmap-clip bm
+                                          (floor (* s l)) (floor (* s t)) (ceiling (* s rr)) (ceiling (* s b))
+                                          paint)
+              (paint)))
         (send bm-dc set-origin 0 0)
         (send bm-dc set-clipping-region #f)
         (set! last-region (if (and (= 1 (length rects))

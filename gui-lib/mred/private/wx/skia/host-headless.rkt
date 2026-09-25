@@ -4,7 +4,23 @@
 ;; testing.rkt). Used by the automated tests and anywhere without a display.
 (require racket/class
          racket/draw
+         racket/lazy-require
          "host.rkt")
+
+(lazy-require ["metal-cocoa.rkt" (metal-context)]
+              ["gpu.rkt" (make-gpu-bitmap)])
+
+;; The headless host renders on the CPU. PLT_SKIA_GPU=1 (explicitly) on macOS gives its
+;; windows offscreen GPU frames instead, as the macOS host's windows have, so that tests
+;; exercise GPU rendering and readback without showing windows.
+(define gpu-context
+  (let ([ctx 'unknown])
+    (lambda ()
+      (when (eq? ctx 'unknown)
+        (set! ctx (and (equal? (getenv "PLT_SKIA_GPU") "1")
+                       (eq? (system-type) 'macosx)
+                       (metal-context))))
+      ctx)))
 
 (provide host%
          headless-window%)
@@ -75,6 +91,9 @@
         (handler (mk 'move))))
     (define/public (get-position) (values x y))
     (define/public (get-backing-scale) scale)
+    (define/public (make-frame-bitmap w h s)
+      (define ctx (gpu-context))
+      (and ctx (make-gpu-bitmap ctx w h #:backing-scale s)))
     (define/public (present bm [rects #f])
       (set! frame bm)
       (set! frame-count (add1 frame-count)))

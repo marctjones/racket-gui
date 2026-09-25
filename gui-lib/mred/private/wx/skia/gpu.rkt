@@ -13,7 +13,7 @@
          racket/draw/unsafe/skia-config)
 
 (lazy-require [racket/draw/unsafe/skia-gpu
-               (gpu-supported? make-metal-context make-gpu-bitmap gpu-bitmap?
+               (gpu-supported? make-metal-context make-gpu-bitmap gpu-bitmap? call-with-gpu-bitmap-clip
                                gpu-flush! gpu-context-abandoned? gpu-purge! gpu-cache-usage
                                gpu-readback-stats
                                wrap-metal-texture render-target-canvas release-render-target
@@ -21,7 +21,7 @@
 
 (provide (protect-out gpu-requested?
                       gpu-sync?
-                      gpu-supported? make-metal-context make-gpu-bitmap gpu-bitmap?
+                      gpu-supported? make-metal-context make-gpu-bitmap gpu-bitmap? call-with-gpu-bitmap-clip
                       gpu-flush! gpu-context-abandoned? gpu-purge! gpu-cache-usage
                       gpu-readback-stats
                       wrap-metal-texture render-target-canvas release-render-target
