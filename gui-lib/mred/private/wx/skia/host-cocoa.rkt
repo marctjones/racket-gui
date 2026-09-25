@@ -14,6 +14,7 @@
          racket/draw/unsafe/cairo
          (only-in racket/draw/private/local get-cairo-surface)
          "host.rkt"
+         "metal-cocoa.rkt"
          "../cocoa/utils.rkt"
          "../cocoa/types.rkt"
          "../cocoa/const.rkt"
@@ -736,6 +737,8 @@
              initWithFrame: #:type _NSRect (make-NSRect (make-NSPoint 0 0) (make-NSSize (max 1 w) (max 1 h))))))
     (set-ivar! view owner this)
     (tellv view registerForDraggedTypes: (tell NSArray arrayWithObject: #:type _NSString "public.file-url"))
+    ;; GPU window surface (metal-cocoa.rkt): a CAMetalLayer hosted by the view, or #f
+    (define metal (and (metal-context) (new metal-presenter% [view view])))
     (tellv view setWantsLayer: #:type _BOOL #t)
     ;; don't stretch the last frame during a live resize
     (tellv view setLayerContentsPlacement: #:type _NSInteger 11) ; NSViewLayerContentsPlacementTopLeft
@@ -807,8 +810,14 @@
       (tell #:type _CGFloat win backingScaleFactor))
 
     ;; rects: what changed since the last present, as #(l t r b) in points, or #f for everything
+    ;; the window's frame bitmap: a GPU surface when the window presents with Metal
+    (define/public (make-frame-bitmap w h s)
+      (and metal (send metal make-frame-bitmap w h s)))
+    (define/public (get-metal) metal)
+
     (define/public (present bm [rects #f])
       (cond
+        [metal (send metal present bm (tell #:type _BOOL win inLiveResize))]
         [(and use-iosurface? (present-iosurface bm rects)) (void)]
         [else
          (define img (bitmap->cgimage bm))
@@ -877,10 +886,12 @@
             #t)))))
 
 ;; for tests: (list a r g b) at device pixel x, y of what the layer shows, and which path
-    (define/public (get-present-path) (if (and ios-bufs (eq? contents (vector-ref (vector-ref ios-bufs ios-front) 0)))
+    (define/public (get-present-path) (if metal 'metal (get-present-path/cpu)))
+    (define/private (get-present-path/cpu) (if (and ios-bufs (eq? contents (vector-ref (vector-ref ios-bufs ios-front) 0)))
                                            'iosurface 'cgimage))
     (define/public (presented-argb-at x y)
       (cond
+        [metal (send metal presented-argb-at x y)]
         [(eq? (get-present-path) 'iosurface)
          (IOSurfaceLock contents 1 #f) ; read-only
          (define p (IOSurfaceGetBaseAddress contents))

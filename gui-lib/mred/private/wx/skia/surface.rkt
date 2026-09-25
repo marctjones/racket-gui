@@ -148,8 +148,33 @@
     (define frozen? #f)
     (define/public (set-frozen! on?) (set! frozen? on?) (unless on? (invalidate)))
 
+    ;; The host may provide the frame bitmap (a GPU surface; see gpu.rkt), and may be
+    ;; unable to render for a while (iOS in the background may not use the GPU).
+    (define host-frame? (object-method-arity-includes? host-win 'make-frame-bitmap 3))
+    (define host-can-render? (object-method-arity-includes? host-win 'can-render? 0))
+    (define bm-from-host? #f)
+    (define/private (make-frame-bitmap pw ph s)
+      (when (and bm bm-from-host?)
+        ;; GPU memory: release now rather than when the old frame is collected
+        (send bm release-bitmap-storage))
+      (define hb (and host-frame? (send host-win make-frame-bitmap pw ph s)))
+      (set! bm-from-host? (and hb #t))
+      (or hb (make-bitmap pw ph #f #:backing-scale s)))
+    (define/public (frame-on-gpu?) bm-from-host?)
+    (define retry-pending? #f)
+    (define/private (retry-render-later!)
+      (unless retry-pending?
+        (set! retry-pending? #t)
+        (thread (lambda ()
+                  (sleep 0.1)
+                  (set! retry-pending? #f)
+                  (post-render!)))))
+
     (define/private (do-render)
-      (when (and (pair-or-all? dirty) (not frozen?) (send host-win is-shown?))
+      (when (and host-can-render? (pair-or-all? dirty) (not (send host-win can-render?)))
+        (retry-render-later!))
+      (when (and (pair-or-all? dirty) (not frozen?) (send host-win is-shown?)
+                 (or (not host-can-render?) (send host-win can-render?)))
         (define region (begin (start-atomic) (begin0 dirty (set! dirty null) (end-atomic))))
         (define t-start (metrics-now))
         (define-values (w h) (send host-win get-client-size))
@@ -162,7 +187,7 @@
                     (= (send bm get-height) ph)
                     (= (send bm get-backing-scale) s))))
         (when new-bm?
-          (set! bm (make-bitmap pw ph #f #:backing-scale s))
+          (set! bm (make-frame-bitmap pw ph s))
           (set! bm-dc (send bm make-dc)))
         (define rects
           (if (or new-bm? full-only? (eq? region 'all))
