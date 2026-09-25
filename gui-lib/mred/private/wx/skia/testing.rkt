@@ -30,6 +30,7 @@
          skia-save-png
          skia-pixel
          skia-frame-count
+         skia-soft-keyboard?
          skia-last-render-region
          skia-full-render-matches?)
 
@@ -172,3 +173,8 @@
   (send s invalidate)
   (send s render-now)
   (equal? incremental (pixels)))
+
+;; is the (touch) host's soft keyboard up? (headless host: what the platform asked for)
+(define (skia-soft-keyboard?)
+  (pump-events)
+  (send the-host keyboard-shown?))

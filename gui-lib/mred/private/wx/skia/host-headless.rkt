@@ -150,5 +150,7 @@
     (define/public (mouse-position) (values 0 0 null null))
     (define/public (dark-mode?) (equal? (getenv "PLT_SKIA_DARK") "1"))
     (define/public (single-surface?) #f)
-    (define/public (show-keyboard on?) (void))
+    (define keyboard? #f)
+    (define/public (show-keyboard on?) (set! keyboard? (and on? #t)))
+    (define/public (keyboard-shown?) keyboard?)
     (define/public (wake!) (void))))

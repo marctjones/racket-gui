@@ -456,9 +456,16 @@
 
      (define/override (can-accept-focus?)
        wants-focus?)
-     ;; canvases take text (editor canvases, text fields, custom canvases)
+     ;; the soft keyboard is for editing text: an editor canvas (editor-canvas%, text-field%,
+     ;; combo-field%) showing a text editor (not a pasteboard: the cards library's game boards)
+     ;; that is not locked; a plain canvas% (a game board) does not get it either
      (define/override (wants-soft-keyboard?)
-       (and wants-focus? (not is-combo?)))
+       (and wants-focus?
+            (object-method-arity-includes? this 'get-editor 0)
+            (let ([ed (send this get-editor)])
+              (and ed
+                   (object-method-arity-includes? ed 'get-start-position 0) ; text%, not pasteboard%
+                   (not (send ed is-locked?))))))
      (define/override (can-be-responder?)
        (and wants-focus? (is-enabled-to-root?)))
 
