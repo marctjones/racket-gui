@@ -71,9 +71,27 @@
     (define last-region 'all) ; for tests: what the last render repainted
 
     (define/private (post-render!)
+      (defer-to-callback-end!)
       (unless render-pending?
         (set! render-pending? #t)
         (semaphore-post render-sema)))
+
+    ;; A change made by a callback of the window's eventspace is presented when the callback
+    ;; returns (a low-priority event clears `deferred?`), not in the middle of it, so a frame
+    ;; never shows a view tree changed half-way (a relayout moving one control but not yet
+    ;; the next) or a canvas drawn half-way outside on-paint. A callback that pauses (sleeps
+    ;; or waits, e.g. to animate) lets the system go idle, which also allows a render; one that
+    ;; computes for longer than BUSY-WAIT-MSEC gets a frame anyway.
+    (define deferred? #f)
+    (define/private (defer-to-callback-end!)
+      ;; any thread, maybe atomic
+      (unless deferred?
+        (define e (es))
+        (when (and (eq? (current-thread) (eventspace-handler-thread e))
+                   (not (eventspace-shutdown? e)))
+          (set! deferred? #t)
+          (queue-event e (lambda () (set! deferred? #f)) 'lo))))
+    (define/public (get-deferred?) deferred?)
 
     (define/public (invalidate)
       ;; any thread, maybe atomic
@@ -102,10 +120,13 @@
          (let loop ()
            (semaphore-wait render-sema)
            (let wait ([start (current-inexact-milliseconds)])
-             (when (and (positive? busy)
-                        ((- (current-inexact-milliseconds) start) . < . BUSY-WAIT-MSEC))
-               (sleep 0.002)
-               (wait start)))
+             (when ((- (current-inexact-milliseconds) start) . < . BUSY-WAIT-MSEC)
+               (cond
+                 ;; a canvas is drawing into its backing store: wait for it
+                 [(positive? busy) (sleep 0.002) (wait start)]
+                 ;; a callback is running: wait for its end, or for it to pause
+                 [(and deferred? (not (sync/timeout 0.002 (system-idle-evt)))) (wait start)]
+                 [else (void)])))
            (set! render-pending? #f)
            (with-handlers ([exn:fail? (lambda (e)
                                         ((error-display-handler)
