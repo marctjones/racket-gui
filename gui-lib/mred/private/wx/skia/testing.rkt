@@ -29,7 +29,9 @@
          skia-snapshot
          skia-save-png
          skia-pixel
-         skia-frame-count)
+         skia-frame-count
+         skia-last-render-region
+         skia-full-render-matches?)
 
 (define (skia-host-kind) host-kind)
 
@@ -147,3 +149,26 @@
          (send bm get-argb-pixels (inexact->exact (floor (* s x))) (inexact->exact (floor (* s y)))
                1 1 px #:unscaled? #t)
          (list (bytes-ref px 1) (bytes-ref px 2) (bytes-ref px 3)))))
+
+;; what the window's last render repainted: 'all or a list of #(l t r b) (client points)
+(define (skia-last-render-region w)
+  (pump-events)
+  (send (send w get-owner) get-last-render-region))
+
+;; #t when the window's current frame (built by incremental redraws) has the same
+;; pixels as a full redraw of the window now
+(define (skia-full-render-matches? w)
+  (pump-events)
+  (define s (send w get-owner))
+  (define (pixels)
+    (define bm (send w get-frame))
+    (define sc (send bm get-backing-scale))
+    (define pw (inexact->exact (ceiling (* sc (send bm get-width)))))
+    (define ph (inexact->exact (ceiling (* sc (send bm get-height)))))
+    (define b (make-bytes (* 4 pw ph)))
+    (send bm get-argb-pixels 0 0 pw ph b #:unscaled? #t)
+    b)
+  (define incremental (pixels))
+  (send s invalidate)
+  (send s render-now)
+  (equal? incremental (pixels)))

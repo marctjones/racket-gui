@@ -254,7 +254,7 @@
     (define/override (flush)
       (if (eq? (current-thread) (eventspace-handler-thread (get-eventspace)))
           (send surface render-now)
-          (send surface invalidate)))
+          (send surface request-render)))
 
     ;; ------------------------------------------------------------
     ;; focus and activation

@@ -273,6 +273,57 @@
   (CFRelease data)
   img)
 
+;; ------------------------------------------------------------
+;; IOSurface presentation: the layer shows an IOSurface, which Core Animation
+;; composites without copying. A new CGImage per frame costs a ~5 ms commit for
+;; a 1600x1200-pixel window (Core Animation copies the image); with IOSurfaces
+;; only the rows of the dirty rectangles are copied, and the commit is ~0.1 ms.
+;; Two surfaces alternate, so the one being written is never the one on screen;
+;; each keeps the region it has not received yet (the other surface's updates).
+;; PLT_SKIA_PRESENT=cgimage selects the CGImage path.
+(define iosurface-lib (with-handlers ([exn:fail? (lambda (e) #f)])
+                        (ffi-lib "/System/Library/Frameworks/IOSurface.framework/IOSurface")))
+(define (ios-ffi name type) (and iosurface-lib (get-ffi-obj name iosurface-lib type (lambda () #f))))
+(define IOSurfaceCreate (ios-ffi "IOSurfaceCreate" (_fun _pointer -> _pointer)))
+(define IOSurfaceLock (ios-ffi "IOSurfaceLock" (_fun _pointer _uint32 _pointer -> _int)))
+(define IOSurfaceUnlock (ios-ffi "IOSurfaceUnlock" (_fun _pointer _uint32 _pointer -> _int)))
+(define IOSurfaceGetBaseAddress (ios-ffi "IOSurfaceGetBaseAddress" (_fun _pointer -> _pointer)))
+(define IOSurfaceGetBytesPerRow (ios-ffi "IOSurfaceGetBytesPerRow" (_fun _pointer -> _size)))
+(define use-iosurface? (and IOSurfaceCreate
+                            (not (equal? (getenv "PLT_SKIA_PRESENT") "cgimage"))
+                            (not force-argb?)))
+(import-class NSNumber)
+(define (make-iosurface pw ph)
+  (define (key n) (get-ffi-obj n iosurface-lib _pointer))
+  (define (num n) (tell NSNumber numberWithLong: #:type _long n))
+  (define keys (list (key "kIOSurfaceWidth") (key "kIOSurfaceHeight")
+                     (key "kIOSurfaceBytesPerElement") (key "kIOSurfacePixelFormat")))
+  (define vals (list (num pw) (num ph) (num 4) (num #x42475241))) ; 'BGRA', premultiplied like Cairo's ARGB32
+  (with-autorelease
+    (IOSurfaceCreate
+     (tell NSDictionary dictionaryWithObjects: (tell NSArray arrayWithObjects: #:type (_list i _id) vals
+                                                     count: #:type _NSUInteger 4)
+           forKeys: (tell NSArray arrayWithObjects: #:type (_list i _pointer) keys
+                          count: #:type _NSUInteger 4)))))
+
+;; rects: list of #(l t r b) in device pixels; copies those rows of src into the surface
+(define (copy-rects-to-iosurface! surf src src-stride pw ph rects)
+  (IOSurfaceLock surf 0 #f)
+  (define dst (IOSurfaceGetBaseAddress surf))
+  (define dst-stride (IOSurfaceGetBytesPerRow surf))
+  (for ([r (in-list rects)])
+    (define l (max 0 (vector-ref r 0))) (define t (max 0 (vector-ref r 1)))
+    (define rr (min pw (vector-ref r 2))) (define b (min ph (vector-ref r 3)))
+    (when (and (< l rr) (< t b))
+      (define n (* 4 (- rr l)))
+      (for ([y (in-range t b)])
+        (memcpy dst (+ (* y dst-stride) (* 4 l)) src (+ (* y src-stride) (* 4 l)) n))))
+  (IOSurfaceUnlock surf 0 #f))
+
+(define (rect-union a b)
+  (vector (min (vector-ref a 0) (vector-ref b 0)) (min (vector-ref a 1) (vector-ref b 1))
+          (max (vector-ref a 2) (vector-ref b 2)) (max (vector-ref a 3) (vector-ref b 3))))
+
 ;; draws a CGImage into a one-pixel ARGB context: (list a r g b) at device pixel x, y
 (define-cg CGBitmapContextCreate (_fun _pointer _size _size _size _size _pointer _uint32 -> _pointer))
 (define-cg CGContextDrawImage (_fun _pointer _NSRect _pointer -> _void))
@@ -560,20 +611,95 @@
     (define/public (get-backing-scale)
       (tell #:type _CGFloat win backingScaleFactor))
 
-    (define/public (present bm)
-      (define img (bitmap->cgimage bm))
-      (atomically
-       (with-autorelease
-         (define layer (tell view layer))
-         (when layer
-           (tellv layer setContentsScale: #:type _CGFloat (send bm get-backing-scale))
-           (tellv layer setContents: #:type _pointer img))))
-      (when image (CGImageRelease image))
-      (set! image img))
+    ;; rects: what changed since the last present, as #(l t r b) in points, or #f for everything
+    (define/public (present bm [rects #f])
+      (cond
+        [(and use-iosurface? (present-iosurface bm rects)) (void)]
+        [else
+         (define img (bitmap->cgimage bm))
+         (atomically
+          (with-autorelease
+            (define layer (tell view layer))
+            (when layer
+              (tellv layer setContentsScale: #:type _CGFloat (send bm get-backing-scale))
+              (tellv layer setContents: #:type _pointer img))))
+         (when image (CGImageRelease image))
+         (set! image img)
+         (set! contents img)]))
+
+    ;; two IOSurfaces (vector surf pending-rect-or-#f) of size ios-w x ios-h device pixels
+    (define ios-bufs #f)
+    (define ios-w 0) (define ios-h 0)
+    (define ios-front 0)
+    (define contents #f) ; what the layer shows (CGImage or IOSurface)
+    (define/private (present-iosurface bm rects)
+      (define sc (send bm get-backing-scale))
+      (define pw (inexact->exact (ceiling (* sc (send bm get-width)))))
+      (define ph (inexact->exact (ceiling (* sc (send bm get-height)))))
+      (define cs (with-handlers ([exn:fail? (lambda (e) #f)]) (send bm get-cairo-surface)))
+      (define src (and cs (begin (cairo_surface_flush cs) (cairo_image_surface_get_data* cs))))
+      (and
+       src
+       (let ()
+         (define stride (cairo_image_surface_get_stride cs))
+         (define all (vector 0 0 pw ph))
+         (unless (and ios-bufs (= ios-w pw) (= ios-h ph))
+           (when ios-bufs
+             (for ([b (in-vector ios-bufs)]) (CFRelease (vector-ref b 0))))
+           (define a (make-iosurface pw ph))
+           (define b (make-iosurface pw ph))
+           (set! ios-bufs (and a b (vector (vector a all) (vector b all))))
+           (set! ios-w pw) (set! ios-h ph))
+         (and
+          ios-bufs
+          (let ()
+            (define dev-rects
+              (if rects
+                  (for/list ([r (in-list rects)])
+                    (vector (inexact->exact (floor (* sc (vector-ref r 0))))
+                            (inexact->exact (floor (* sc (vector-ref r 1))))
+                            (inexact->exact (ceiling (* sc (vector-ref r 2))))
+                            (inexact->exact (ceiling (* sc (vector-ref r 3))))))
+                  (list all)))
+            (define back-i (- 1 ios-front))
+            (define back (vector-ref ios-bufs back-i))
+            (define front (vector-ref ios-bufs ios-front))
+            ;; the back surface also lacks what went to the front one since it was last written
+            (define to-copy (if (vector-ref back 1) (cons (vector-ref back 1) dev-rects) dev-rects))
+            (copy-rects-to-iosurface! (vector-ref back 0) src stride pw ph to-copy)
+            (vector-set! back 1 #f)
+            (vector-set! front 1 (for/fold ([u (vector-ref front 1)]) ([r (in-list dev-rects)])
+                                   (if u (rect-union u r) r)))
+            (set! ios-front back-i)
+            (atomically
+             (with-autorelease
+               (define layer (tell view layer))
+               (when layer
+                 (tellv layer setContentsScale: #:type _CGFloat sc)
+                 (tellv layer setContents: #:type _pointer (vector-ref back 0)))))
+            (set! contents (vector-ref back 0))
+            (when image (CGImageRelease image) (set! image #f))
+            #t)))))
+
+;; for tests: (list a r g b) at device pixel x, y of what the layer shows, and which path
+    (define/public (get-present-path) (if (and ios-bufs (eq? contents (vector-ref (vector-ref ios-bufs ios-front) 0)))
+                                           'iosurface 'cgimage))
+    (define/public (presented-argb-at x y)
+      (cond
+        [(eq? (get-present-path) 'iosurface)
+         (IOSurfaceLock contents 1 #f) ; read-only
+         (define p (IOSurfaceGetBaseAddress contents))
+         (define off (+ (* y (IOSurfaceGetBytesPerRow contents)) (* 4 x)))
+         (define bgra (for/list ([i 4]) (ptr-ref p _uint8 (+ off i))))
+         (IOSurfaceUnlock contents 1 #f)
+         (list (list-ref bgra 3) (list-ref bgra 2) (list-ref bgra 1) (list-ref bgra 0))]
+        [contents (cgimage-argb-at contents x y)]
+        [else #f]))
+
     (define/public (refresh-layer)
-      (when image
+      (when contents
         (define layer (tell view layer))
-        (when layer (tellv layer setContents: #:type _pointer image))))
+        (when layer (tellv layer setContents: #:type _pointer contents))))
 
     ;; make this the key window, without pulling a background app forward
     (define/public (activate)

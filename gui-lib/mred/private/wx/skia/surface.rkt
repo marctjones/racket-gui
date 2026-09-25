@@ -44,6 +44,8 @@
             #:dialog? dialog? #:style style))
 
     (define/public (get-host-window) host-win)
+    (when (object-method-arity-includes? host-win 'set-owner! 1)
+      (send host-win set-owner! this))
 
     ;; ------------------------------------------------------------
     ;; rendering
@@ -57,19 +59,39 @@
     ;; waits for it, up to BUSY-WAIT-MSEC.
     (define bm #f)
     (define bm-dc #f)
-    (define dirty? #t)
+    ;; What needs repainting: 'all, or a list of (vector l t r b) in root coordinates
+    ;; (points), or null. Views report the area they cover (view.rkt), so a change
+    ;; repaints only what it touched; everything else in `bm` is kept from the last frame.
+    (define dirty 'all)
     (define render-count 0)
     (define render-pending? #f)
     (define render-sema (make-semaphore 0))
     (define render-lock (make-semaphore 1))
     (define busy 0)
+    (define last-region 'all) ; for tests: what the last render repainted
 
-    (define/public (invalidate)
-      ;; any thread, maybe atomic
-      (set! dirty? #t)
+    (define/private (post-render!)
       (unless render-pending?
         (set! render-pending? #t)
         (semaphore-post render-sema)))
+
+    (define/public (invalidate)
+      ;; any thread, maybe atomic
+      (set! dirty 'all)
+      (post-render!))
+
+    (define/public (invalidate-rect l t r b)
+      ;; any thread, maybe atomic
+      (unless (eq? dirty 'all)
+        (set! dirty (add-dirty-rect dirty (vector l t r b))))
+      (post-render!))
+
+    ;; render what is dirty, soon (any thread, maybe atomic)
+    (define/public (request-render) (post-render!))
+
+    (define/public (get-last-render-region) last-region)
+    (define/public (set-full-redraw-only! on?) (set! full-only? on?))
+    (define full-only? (and (getenv "PLT_SKIA_FULL_REDRAW") #t))
 
     (define/public (begin-busy) (set! busy (add1 busy)))
     (define/public (end-busy) (set! busy (max 0 (sub1 busy))))
@@ -99,31 +121,51 @@
       (call-with-semaphore render-lock (lambda () (do-render))))
 
     (define/private (do-render)
-      (when (and dirty? (send host-win is-shown?))
-        (set! dirty? #f)
+      (when (and (pair-or-all? dirty) (send host-win is-shown?))
+        (define region (begin (start-atomic) (begin0 dirty (set! dirty null) (end-atomic))))
         (define t-start (metrics-now))
         (define-values (w h) (send host-win get-client-size))
         (define s (send host-win get-backing-scale))
         (define pw (max 1 w))
         (define ph (max 1 h))
-        (unless (and bm
-                     (= (send bm get-width) pw)
-                     (= (send bm get-height) ph)
-                     (= (send bm get-backing-scale) s))
+        (define new-bm?
+          (not (and bm
+                    (= (send bm get-width) pw)
+                    (= (send bm get-height) ph)
+                    (= (send bm get-backing-scale) s))))
+        (when new-bm?
           (set! bm (make-bitmap pw ph #f #:backing-scale s))
           (set! bm-dc (send bm make-dc)))
+        (define rects
+          (if (or new-bm? full-only? (eq? region 'all))
+              (list (vector 0 0 pw ph))
+              (for*/list ([r (in-list region)]
+                          [c (in-value (vector (max 0 (vector-ref r 0)) (max 0 (vector-ref r 1))
+                                               (min pw (vector-ref r 2)) (min ph (vector-ref r 3))))]
+                          #:when (and (< (vector-ref c 0) (vector-ref c 2))
+                                      (< (vector-ref c 1) (vector-ref c 3))))
+                c)))
+        (for ([r (in-list rects)])
+          (define-values (l t rr b) (values (vector-ref r 0) (vector-ref r 1) (vector-ref r 2) (vector-ref r 3)))
+          (send bm-dc set-origin 0 0)
+          (send bm-dc set-clipping-rect l t (- rr l) (- b t))
+          (send bm-dc set-background (T 'bg))
+          (send bm-dc clear)
+          (render-view-tree root bm-dc 0 0 (list l t rr b)))
         (send bm-dc set-origin 0 0)
         (send bm-dc set-clipping-region #f)
-        (send bm-dc set-background (T 'bg))
-        (send bm-dc clear)
-        (render-view-tree root bm-dc 0 0 (list 0 0 pw ph))
-        (send bm-dc set-origin 0 0)
-        (send bm-dc set-clipping-region #f)
+        (set! last-region (if (and (= 1 (length rects))
+                                   (equal? (car rects) (vector 0 0 pw ph)))
+                              'all
+                              rects))
         (set! render-count (add1 render-count))
         (define t-render (metrics-now))
-        (send host-win present bm)
+        (send host-win present bm (and (list? last-region) last-region))
         (when t-start
-          (metrics-frame! this (send host-win get-title) t-start t-render (metrics-now) w h))))
+          (metrics-frame! this (send host-win get-title) t-start t-render (metrics-now) w h
+                          (/ (for/sum ([r (in-list rects)])
+                               (* (- (vector-ref r 2) (vector-ref r 0)) (- (vector-ref r 3) (vector-ref r 1))))
+                             (* 1.0 pw ph))))))
 
     ;; ------------------------------------------------------------
     ;; host events
@@ -359,6 +401,30 @@
     (set! ready? #t)))
 
 (define (->long v) (inexact->exact (floor v)))
+
+(define (pair-or-all? d) (or (eq? d 'all) (pair? d)))
+
+;; Adds rectangle r to the list of dirty rectangles: merged into one it overlaps
+;; (or touches), and the whole list becomes its bounding box beyond MAX-RECTS.
+(define MAX-RECTS 6)
+(define (rect-union a b)
+  (vector (min (vector-ref a 0) (vector-ref b 0)) (min (vector-ref a 1) (vector-ref b 1))
+          (max (vector-ref a 2) (vector-ref b 2)) (max (vector-ref a 3) (vector-ref b 3))))
+(define (rects-touch? a b)
+  (and (<= (vector-ref a 0) (vector-ref b 2)) (<= (vector-ref b 0) (vector-ref a 2))
+       (<= (vector-ref a 1) (vector-ref b 3)) (<= (vector-ref b 1) (vector-ref a 3))))
+(define (add-dirty-rect rects r)
+  (define-values (touching others) (partition-rects (lambda (x) (rects-touch? x r)) rects))
+  (define merged (for/fold ([m r]) ([x (in-list touching)]) (rect-union m x)))
+  (define l (cons merged others))
+  (if (> (length l) MAX-RECTS)
+      (list (for/fold ([m (car l)]) ([x (in-list (cdr l))]) (rect-union m x)))
+      l))
+(define (partition-rects pred l)
+  (let loop ([l l] [yes null] [no null])
+    (cond [(null? l) (values yes no)]
+          [(pred (car l)) (loop (cdr l) (cons (car l) yes) no)]
+          [else (loop (cdr l) yes (cons (car l) no))])))
 (define trace? (and (getenv "PLT_SKIA_TRACE") #t))
 (define BUSY-WAIT-MSEC 100)
 

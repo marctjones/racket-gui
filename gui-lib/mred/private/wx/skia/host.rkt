@@ -61,7 +61,8 @@
     set-position          ; x y -> void (client top-left, screen points)
     get-position          ; -> (values x y)
     get-backing-scale     ; -> real
-    present               ; bitmap% -> void (whole client area, bitmap is at backing scale)
+    present               ; bitmap% [rects] -> void (whole client area, bitmap is at backing scale;
+                          ;   rects: list of #(l t r b) in points that changed since the last present, or #f)
     activate              ; bring to front and take keyboard focus
     is-active?
     set-min-size          ; w h -> void

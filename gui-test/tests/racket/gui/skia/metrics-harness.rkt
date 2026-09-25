@@ -28,7 +28,8 @@
 (command-line
  #:once-each
  [("--runs") n "runs per backend (default 3)" (set! runs (string->number n))]
- [("--backends") b "comma-separated: native,skia" (set! backends (string-split b ","))]
+ [("--backends") b "comma-separated: native,skia,skia-before (skia-before: whole-window redraw and CGImage present)"
+                  (set! backends (string-split b ","))]
  [("--scenarios") s "comma-separated scenario names" (set! scenarios (string-split s ","))]
  [("--drracket") "also DrRacket startup and typing (a process of its own)" (set! drracket? #t)]
  [("--screen") "also input-to-screen (needs the screen-recording permission)" (set! screen? #t)]
@@ -42,9 +43,13 @@
   (environment-variables-set! e #"PLTUSERHOME" (string->bytes/utf-8 (path->string home)))
   (for ([k '(#"PLT_GUI_BACKEND" #"PLT_DRAW_BACKEND" #"PLT_SKIA_HOST" #"PLT_SKIA_METRICS")])
     (environment-variables-set! e k #f))
-  (when (equal? backend "skia")
+  (when (member backend '("skia" "skia-before"))
     (environment-variables-set! e #"PLT_GUI_BACKEND" #"skia")
     (environment-variables-set! e #"PLT_DRAW_BACKEND" #"skia"))
+  ;; skia-before: the skia platform as it was before incremental redraw: every change
+  ;; repaints the whole window, and frames reach the screen as a new CGImage each time
+  (environment-variables-set! e #"PLT_SKIA_FULL_REDRAW" (and (equal? backend "skia-before") #"1"))
+  (environment-variables-set! e #"PLT_SKIA_PRESENT" (and (equal? backend "skia-before") #"cgimage"))
   e)
 
 (define (run-child backend run names)

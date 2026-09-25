@@ -40,22 +40,23 @@
     (define/public (set-superview! v) (set! superview v))
     (define/public (get-subviews) subviews)
 
+    ;; adding or removing a subview repaints only the area it covers
     (define/public (add-subview v)
       (when (send v get-superview)
         (send v remove-from-superview))
       (set! subviews (append subviews (list v)))
       (send v set-superview! this)
-      (set-needs-display))
+      (send v set-needs-display))
     (define/public (add-subview-at-back v)
       (when (send v get-superview)
         (send v remove-from-superview))
       (set! subviews (cons v subviews))
       (send v set-superview! this)
-      (set-needs-display))
+      (send v set-needs-display))
     (define/public (remove-subview v)
+      (send v set-needs-display)
       (set! subviews (remq v subviews))
-      (send v set-superview! #f)
-      (set-needs-display))
+      (send v set-superview! #f))
     (define/public (remove-from-superview)
       (when superview
         (send superview remove-subview this)))
@@ -77,9 +78,7 @@
     (define/public (set-hidden on?)
       (unless (eq? hidden? (and on? #t))
         (set! hidden? (and on? #t))
-        (if superview
-            (send superview set-needs-display)
-            (set-needs-display))))
+        (invalidate-own-area)))
     (define/public (is-hidden?) hidden?)
     ;; shown in a root that has a surface
     (define/public (is-visible?)
@@ -94,9 +93,20 @@
           surface))
     (define/public (set-surface! s) (set! surface s))
 
-    (define/public (set-needs-display)
+    ;; Marks this view's area (or the part x, y, w, h of it, in view coordinates) for
+    ;; repainting; the surface repaints only invalidated areas (incremental redraw).
+    (define/public (set-needs-display [rx 0] [ry 0] [rw w] [rh h])
+      (unless hidden? (invalidate-own-area rx ry rw rh)))
+    (define/private (invalidate-own-area [rx 0] [ry 0] [rw w] [rh h])
       (define s (get-surface))
-      (when s (send s invalidate)))
+      (when s
+        (define-values (ax ay) (to-root 0 0))
+        (define l (+ ax (max 0 rx)))
+        (define t (+ ay (max 0 ry)))
+        (define r (+ ax (min w (+ rx rw))))
+        (define b (+ ay (min h (+ ry rh))))
+        (when (and (< l r) (< t b))
+          (send s invalidate-rect l t r b))))
 
     (define/public (set-scroll-offset nx ny)
       (unless (and (= nx sx) (= ny sy))

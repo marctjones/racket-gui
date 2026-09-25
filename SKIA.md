@@ -68,7 +68,21 @@ racket/gui (mred/private/*.rkt, wxme)          unchanged
   invalidated it, as a `'refresh` event in the window's eventspace, and hands
   the bitmap to the host. Canvases keep using `common/backing-dc.rkt` and
   `common/canvas-mixin.rkt`; their backing bitmap is composited into the frame
-  bitmap. Only whole-window redraws are done at the moment.
+  bitmap.
+* **Incremental redraw.** A view reports the area it covers when it changes
+  (`set-needs-display`, moves, show/hide, adding/removing subviews, a canvas's
+  backing store being flushed); the surface keeps a short list of dirty
+  rectangles (merged when they touch; their bounding box beyond six) and
+  repaints only those, each clipped, over the bitmap kept from the previous
+  frame. Resizes, activation, theme and focus changes repaint everything.
+  `PLT_SKIA_FULL_REDRAW=1` turns it off (for comparisons). The host's
+  `present` gets the dirty rectangles too: the macOS host shows the frame
+  through two alternating IOSurfaces as the layer's contents and copies only
+  the dirty rows into the one not on screen (plus what the other received
+  since it was last written); Core Animation composites an IOSurface without
+  copying it, where a new CGImage per frame cost a ~5 ms commit for a
+  1600x1200-pixel window. `PLT_SKIA_PRESENT=cgimage` selects the old CGImage
+  path.
 * **Input.** Hosts call a per-window handler with `hevent`s (possibly in atomic
   mode, e.g. from inside `sendEvent:`); the surface queues them into the
   window's eventspace, where it hit-tests the views, tracks hover and mouse
@@ -147,8 +161,11 @@ own event loops can be driven.
 | games-test | games/mines, same, lights-out, blackjack (pasteboard cards with animation) |
 | apps-test | the guide's hello, the canvas sample, a text% notepad, pict, 2htdp/universe big-bang, slideshow, plot-frame |
 | drracket-test | DrRacket starts, runs a typed program (Cmd-R), evaluates in the REPL, opens a menu |
-| present-cocoa-test | macOS: both ways of turning a frame into a CGImage give the same pixels |
+| present-cocoa-test | macOS: both ways of turning a frame into a CGImage give the same pixels; IOSurface presentation after partial updates shows exactly the frame |
+| redraw-test | incremental redraw: changes repaint only their views' areas, and the frame equals a full redraw after label, check box, canvas, typing, relayout, list scrolling, popup and resize changes |
+| metrics-test | `PLT_SKIA_METRICS`: input, frame, memory, first-frame records and the summarizer |
 | live-cocoa-test | macOS, `PLT_SKIA_LIVE=1` only: real NSEvents to a visible window (click, typing) |
+| metrics-harness / metrics-scenarios / guibench | not tests: the performance comparison (see Performance) |
 
 ## Metrics (`PLT_SKIA_METRICS=<file>`)
 
@@ -169,7 +186,7 @@ first frame and to interactive, peak RSS/footprint/Racket memory, GC ms).
 |---|---|
 | `start` | `t`=0, `pid`, `os`, `arch`, `vm`, `since_process_start_ms` (ms from process start to this record: iOS host `app_elapsed_ms` = since `main()`; macOS `proc_pid_rusage` start time; Linux `/proc/self/stat`; null if unknown), `wall_ms` (epoch ms), `host` (`PLT_SKIA_HOST` or `"default"`), `draw_backend` (`PLT_DRAW_BACKEND` or `"default"`) |
 | `mem` | every second and at exit: `t`, `rss_kb` (resident size: `task_info(MACH_TASK_BASIC_INFO)` on macOS/iOS, `/proc/self/statm` on Linux), `footprint_kb` (macOS/iOS physical footprint, what iOS's memory limit counts; null elsewhere), `racket_kb` (`current-memory-use`), `gc_ms` (`current-gc-milliseconds`, cumulative), `cpu_ms` (`current-process-milliseconds`) |
-| `frame` | one per presented frame: `t` (render start), `win` (window id), `title`, `w`, `h` (points), `render_ms` (drawing the view tree into the window bitmap), `present_ms` (the host's present: CGImage + layer contents on macOS; pixel copy or Metal draw + drawable present on iOS; nothing headless), `frame_ms` (= render + present), `since_prev_ms` (from this window's previous present to this one, null for its first), `late_16`/`late_8` (`frame_ms` over 16.7 / 8.3 ms) |
+| `frame` | one per presented frame: `t` (render start), `win` (window id), `title`, `w`, `h` (points), `render_ms` (drawing the view tree into the window bitmap), `present_ms` (the host's present: CGImage + layer contents on macOS; pixel copy or Metal draw + drawable present on iOS; nothing headless), `frame_ms` (= render + present), `area` (fraction of the window repainted), `since_prev_ms` (from this window's previous present to this one, null for its first), `late_16`/`late_8` (`frame_ms` over 16.7 / 8.3 ms) |
 | `input` | one per input event (`kind`: `mouse-down` `mouse-up` `mouse-move` `wheel` `key-down` `key-up` `text`), written when it is resolved: `id`, `t` (reached the platform), `dispatch_ms` (until the program's handlers returned), `present_t` (when the host's present returned for the first frame whose rendering started after the dispatch finished), `latency_ms` (= `present_t` - `t`, "input to photon" as far as the process can see it). Events that led to no frame within 2 s have `present_t` and `latency_ms` null |
 | `first-frame` | `t`, `since_process_start_ms`: the first frame presented |
 | `interactive` | `t`, `since_process_start_ms`: the first moment after the first frame when every Racket thread was idle (`system-idle-evt`) |
@@ -179,6 +196,75 @@ Caveats: "present returned" is not the moment the pixels reach the glass (the
 compositor adds up to a frame); an input whose handler changes nothing still
 resolves with the next frame of its window (drawn for another reason), so
 per-kind numbers for `mouse-move` are an upper bound on what the user sees.
+
+## Performance (macOS, Apple M5)
+
+Measured 2026-09-25 with `gui-test/tests/racket/gui/skia/metrics-harness.rkt
+--runs 3 --backends native,skia-before,skia --drracket --screen` (live
+windows; every run a fresh process; backends interleaved run by run; values
+are medians over the 3 runs of each run's percentile). **native** = racket/gui
+on Cocoa with racket/draw on Cairo; **skia-before** = the skia platform as of
+`v0.2.0-wx-skia-m2`/`11b8cb2c` (whole-window redraw, a new CGImage per frame;
+`PLT_SKIA_FULL_REDRAW=1 PLT_SKIA_PRESENT=cgimage`); **skia** = incremental
+redraw and IOSurface presentation. The harness observes only public
+racket/gui hooks, the same way on both backends: an event *arrives* when the
+frame's `on-subwindow-event`/`on-subwindow-char` sees it, it is *painted* when
+the next canvas `on-paint` or editor `on-paint` (after) ends, and *idle* is
+the next moment every Racket thread is blocked. Input is injected as real
+NSEvents given to the NSWindow. Caveat: for skia, "idle" includes rendering
+the window and handing it to Core Animation; for native, AppKit draws after
+Racket is idle, so native's input-to-idle excludes its drawing.
+
+| metric (ms unless noted) | native | skia-before | skia |
+|---|---|---|---|
+| typing into a `text%`: input→paint p50 / p95 / p99 | 0.2 / 0.5 / 2.0 | 0.3 / 0.5 / 1.7 | 0.2 / 0.3 / 1.4 |
+| typing: input→idle p50 / p95 / p99 | 0.3 / 1.7 / 21.8 | 9.4 / 10.0 / 10.8 | **2.0 / 2.3 / 2.8** |
+| typing: 60 keys at once, until idle | 31.7 | 56.9 | **18.7** |
+| scrolling a 400-line editor (Page Down): input→paint p50 / p95 | 1.3 / 7.1 | 1.6 / 1.9 | 1.2 / 1.5 |
+| scrolling: input→idle p50 / p95 | 1.4 / 7.3 | 10.7 / 12.0 | **1.3 / 3.6** |
+| canvas animation (timer 16 ms, 800 rects + 60 texts): frame interval p50 / p95 / p99 | 16.8 / 18.2 / 39.1 | 17.3 / 18.9 / 40.8 | 16.5 / 17.9 / 38.2 |
+| animation: frames in 3 s | 174 | 168 | 177 |
+| popup menu: right-click → `demand-callback` | 0.0 | 0.0 | 0.0 |
+| popup menu: right-click → closed by a queued Escape | 248 (AppKit's menu, see below) | 4.6 | 0.4 |
+| modal dialog: Return → dialog's canvas painted | 273 (see below) | 6.6 | 5.7 |
+| modal dialog: Escape → `show` returns | 264 | 2.0 | 1.2 |
+| window `resize` → canvas painted p50 / p95 | 5.9 / 11.8 | 16.5 / 21.1 | 14.6 / 15.3 |
+| DrRacket: process start → main window | 19417 | 20004 | 20093 |
+| DrRacket: keystroke handled p50 / p95 | 1.5 / 4.6 | 1.5 / 3.4 | 1.7 / 2.3 |
+| DrRacket: keystroke → idle p50 / p95 / p99 | 1.6 / 4.7 / 12.4 | 9.3 / 10.2 / 21.8 | **2.0 / 2.7 / 5.6** |
+| hitches (> 50 ms / > 100 ms) in all input and frame series above | 0 / 0 except resize-to-idle's first sample (2000 ms timeout, all backends) | same | same |
+| small program: process start → first paint / → interactive | 619 / 657 | 568 / 622 | 488 / 554 |
+| small program: peak RSS / physical footprint (MB) | 573 / 385 | 582 / 296 | 564 / 395 |
+| DrRacket process: peak RSS / footprint (MB) | 790 / 744 | 731 / 575 | 695 / 613 |
+| DrRacket process: Racket heap (MB) / GC ms | 427 / 4793 | 435 / 4692 | 425 / 4931 |
+| input→screen (CGEvent → pixels via CGWindowListCreateImage) | skipped: captures are blank (this process has no screen-recording permission) | skipped | skipped |
+
+The ~250-270 ms of the native menu and dialog rows are AppKit's: its popup
+menu is tracked in AppKit's own loop and dismissed with a fade, and a native
+dialog window is ordered in with the standard window animation; the skia
+platform draws both in the window. The input-to-paint numbers are what the
+program itself does and are close on all three; the difference is in getting
+the frame to the screen, which the skia platform does itself: before, every
+change repainted the whole window and made a new CGImage, which Core
+Animation copied at commit (~5 ms for 1600x1200 pixels, measured directly with
+`CATransaction flush`); now a keystroke repaints the dirty rectangles and
+copies those rows into an IOSurface (~0.1 ms commit).
+
+`guibench.rkt` (the coordinator's script: a 900x700 frame with 12 buttons, 6
+check boxes, a choice, a 50-item list box, a canvas painting 1500 rectangles +
+150 texts, and an editor; 3 runs):
+
+| metric (ms) | native | skia-before | skia |
+|---|---|---|---|
+| startup to first canvas paint | 156-177 | 95-121 | 103-109 |
+| canvas `refresh-now`, per frame | 25.9-31.5 | 24.1-28.6 | **15.7-17.1** |
+| `text%` insert 2000 chars (yield every 50) | 232-291 | 693-856 | **216-247** |
+| 30 `resize`s with relayout | 4.8-6.0 | 3.8-3.9 | 3.9-4.6 |
+
+Reproduce: `racket gui-test/tests/racket/gui/skia/metrics-harness.rkt --runs 3
+--backends native,skia-before,skia --drracket --screen` (about 6 minutes; opens
+windows), and `racket gui-test/tests/racket/gui/skia/guibench.rkt` with and
+without `PLT_GUI_BACKEND=skia PLT_DRAW_BACKEND=skia`.
 
 ## Status
 
@@ -204,8 +290,9 @@ during the later live runs, which the AppKit tests do not need).
 
 ## Limits (current)
 
-* Whole-window redraw on every change; no dirty rectangles, no GPU surface yet
-  (the frame is a raster bitmap copied into a CGImage).
+* The frame is a raster bitmap (Skia on the CPU); on macOS its dirty rows are
+  copied into an IOSurface, on iOS it is drawn into a Metal drawable (or a
+  CGImage). No GPU rendering of the widgets themselves.
 * IME: no marked text / composition yet (committed text arrives as `text`
   events); dead keys produce no key event.
 * No drag-and-drop of files, no native file/print dialogs, no OpenGL
