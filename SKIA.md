@@ -167,8 +167,10 @@ plot-frame, and DrRacket, all driven by headless scripted tests.
 
 Test counts (2026-09-25): 180 headless checks pass with `PLT_DRAW_BACKEND=skia`
 (racket/draw on Skia, Cairo not loaded) and the same 180 with the Cairo
-backend; the live AppKit test (2 checks) passes with both. Rendering was also
-checked by eye on macOS for M1 (a live window with Cairo and with Skia).
+backend; the live AppKit test (2 checks) passes with both. A live macOS
+window was checked by eye with the Cairo backend (M1); Skia-backend frames
+were checked by eye from headless snapshots only (the screen was locked
+during the later live runs, which the AppKit tests do not need).
 
 ## Limits (current)
 
