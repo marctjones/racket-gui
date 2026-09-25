@@ -7,8 +7,12 @@
 ;; GPU. bitmap% and everything that reads pixels stays on the CPU; reading a GPU frame
 ;; (tests, snapshots) is an explicit readback in racket/draw.
 ;;
-;; PLT_SKIA_GPU=0 turns it off (CPU frames, as before). It is also off with racket/draw's
-;; native (Cairo) backend, in the headless host, and when the GPU cannot be set up.
+;; Default: on for iOS, off for macOS. Measured on an M5 (racket-gui SKIA.md, racket-skia
+;; bench-cross): on macOS GPU frames cost ~0.5-1 ms more per keystroke at p50, a worse
+;; DrRacket keystroke p99 and ~190 MB more footprint, winning only on scrolling; on iOS
+;; they are clearly better. PLT_SKIA_GPU=1 / =0 overrides either way. GPU frames are also
+;; off with racket/draw's native (Cairo) backend, in the headless host (unless =1), and
+;; when the GPU cannot be set up.
 (require racket/lazy-require
          racket/draw/unsafe/skia-config)
 
@@ -29,7 +33,10 @@
 
 ;; Allowed by the environment and possible with this racket/draw?
 (define (gpu-requested?)
-  (and (not (member (getenv "PLT_SKIA_GPU") '("0" "no" "off" "false")))
+  (define v (getenv "PLT_SKIA_GPU"))
+  (and (cond [(member v '("0" "no" "off" "false")) #f]
+             [v #t]
+             [else (eq? (system-type 'os*) 'ios)])
        (eq? (draw-backend) 'skia)
        (with-handlers ([exn:fail? (lambda (e) #f)])
          (gpu-supported?))))

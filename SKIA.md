@@ -36,8 +36,9 @@ without becoming key; set by the live tests and the performance harness), `PLT_S
 dispatched; `PLT_SKIA_CONTROL_FONT` overrides the control font face;
 `PLT_SKIA_HEADLESS_SIZE=WxH`, `PLT_SKIA_HEADLESS_SCALE` and `PLT_SKIA_DARK=1`
 configure the headless screen. GPU window surfaces (see below) are on by default
-with racket/draw on Skia on macOS and iOS: `PLT_SKIA_GPU=0` turns them off (CPU
-frames); `PLT_SKIA_GPU=1` also gives the headless host offscreen Metal frames on
+on iOS and off by default on macOS (measured: on macOS they cost ~0.5-1 ms per keystroke
+and ~190 MB footprint for no gain except scrolling): `PLT_SKIA_GPU=1` turns them on,
+`PLT_SKIA_GPU=0` off (CPU frames); `PLT_SKIA_GPU=1` also gives the headless host offscreen Metal frames on
 macOS (so tests run the GPU path); `PLT_SKIA_GPU_SYNC=1` waits for the GPU at each
 present (so `present_ms` includes GPU time); `PLT_SKIA_METAL_TRACE=1` prints each
 Metal present's timing; `PLT_SKIA_METAL_VSYNC=1` turns the Metal layer's display
@@ -625,7 +626,8 @@ resize, `PLT_SKIA_METRICS`, the performance harness, `PLT_SKIA_NO_ACTIVATE`.
 live macOS tests (`PLT_SKIA_LIVE=1`).
 
 **GPU window surfaces** (`v0.5.0-gpu`, issue #4): windows render into Skia GPU
-surfaces on Metal on macOS and iOS by default (CPU fallback: `PLT_SKIA_GPU=0`,
+surfaces on Metal; default on iOS, opt-in on macOS since 2026-09-25 (`PLT_SKIA_GPU=1`;
+CPU: `PLT_SKIA_GPU=0`,
 the Cairo backend, no Metal). Tests (2026-09-25): 313 checks pass with
 `PLT_SKIA_GPU=1` (headless windows on offscreen Metal frames, live AppKit tests
 on IOSurface-texture presentation) and 299 with `PLT_SKIA_GPU=0`; racket-draw's
