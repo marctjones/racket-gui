@@ -96,6 +96,16 @@ racket/gui (mred/private/*.rkt, wxme)          unchanged
 * **Per-window state only.** Focus, hover, capture, popups and the frame bitmap
   belong to a frame/surface; the only process-wide objects are the host (like
   NSApp) and the read-only theme.
+* **Text input methods.** A key press that is not a shortcut or a special key
+  goes through the OS's input system: on macOS the host's view is an
+  `NSTextInputClient` (`interpretKeyEvents:`), on iOS RacketHost.m's view
+  implements `UITextInput`. Committed text arrives as `text` events (a plain
+  character as a key-down with that character, so keymaps see it); the
+  composition in progress (an input method's conversion, a dead key's accent)
+  arrives as `marked` events and is drawn by the platform at the caret of the
+  focused editor (`marked.rkt`: an overlay, underlined, the current clause
+  thicker) without touching the editor; the caret's rectangle goes back to the
+  host for the candidate window.
 * **Menus** are data (`menu%`, `menu-item%`, `menu-bar%`) shown in-window: a
   frame's menu bar is drawn at the top of the frame (its height is part of the
   frame, not of the client area), and menus, popup menus and choice/combo lists
@@ -171,6 +181,8 @@ own event loops can be driven.
 | metrics-test | `PLT_SKIA_METRICS`: input, frame, memory, first-frame records and the summarizer |
 | halfdraw-test | no frame in the middle of a callback (view-tree changes, direct canvas drawing), but frames for callbacks that sleep to animate or compute for long |
 | live-cocoa-test | macOS, `PLT_SKIA_LIVE=1` only: real NSEvents to a visible window (click, typing) |
+| ime-test | composition: marked text drawn at the caret of an editor or text field without changing it, commit inserts, dead keys, cancel; frames consistent |
+| live-ime-test | macOS, `PLT_SKIA_LIVE=1` only: the view's NSTextInputClient (marked text, commit, candidate-window rectangle) and a dead key (Option-e, e -> é) with real key events |
 | live-resize-test | macOS, `PLT_SKIA_LIVE=1` only: a resize in atomic mode at a retry point (as in AppKit's live-resize loop) lays out, repaints and presents before returning |
 | metrics-harness / metrics-scenarios / guibench | not tests: the performance comparison (see Performance) |
 
@@ -300,8 +312,6 @@ during the later live runs, which the AppKit tests do not need).
 * The frame is a raster bitmap (Skia on the CPU); on macOS its dirty rows are
   copied into an IOSurface, on iOS it is drawn into a Metal drawable (or a
   CGImage). No GPU rendering of the widgets themselves.
-* IME: no marked text / composition yet (committed text arrives as `text`
-  events); dead keys produce no key event.
 * No drag-and-drop of files, no native file/print dialogs, no OpenGL
   (`make-gl-bitmap` and `'gl` canvases raise `exn:fail:unsupported`).
 * Printing writes a PDF to the temporary directory (logged on `racket/gui`).

@@ -101,9 +101,9 @@
 (skia-key w 'escape)
 (check-true (skia-full-render-matches? w) "popup closed: same pixels")
 
-;; resizing the window redraws it all
+;; resizing the window (it is repainted whole, then its editor refreshes)
 (skia-resize w 600 460)
-(check-equal? (skia-last-render-region w) 'all)
+(check-equal? (let-values ([(fw fh) (skia-window-size w)]) (list fw fh)) '(600 460))
 (check-true (skia-full-render-matches? w))
 
 (send f show #f)

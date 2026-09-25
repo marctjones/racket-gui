@@ -16,6 +16,7 @@
          "view.rkt"
          "theme.rkt"
          "metrics.rkt"
+         "marked.rkt"
          "../common/event.rkt"
          "../common/queue.rkt"
          "../common/freeze.rkt"
@@ -262,8 +263,9 @@
                       (cancel-capture)]
         [(mouse-down mouse-up mouse-move wheel) (dispatch-mouse e)]
         [(mouse-leave) (set-hover #f e)]
-        [(key-down key-up) (dispatch-key e)]
-        [(text) (dispatch-text e)]
+        [(key-down key-up) (dispatch-key e) (update-text-caret)]
+        [(text) (clear-marked) (dispatch-text e) (update-text-caret)]
+        [(marked) (show-marked e)]
         [else (void)]))
 
     ;; ------------------------------------------------------------
@@ -449,6 +451,30 @@
       (for ([c (in-string (hevent-text e))])
         (define k (make-key wx c (struct-copy hevent e [mods null])))
         (deliver-key-to wx k)))
+
+    ;; ------------------------------------------------------------
+    ;; composition (input methods, dead keys): the marked text is shown at the caret
+
+    (define marked #f)
+    (define/private (show-marked e)
+      (unless marked (set! marked (new marked-text% [root root])))
+      (send marked set-marked! (key-target) (or (hevent-text e) "")
+            (->long (or (hevent-x e) 0)) (->long (or (hevent-y e) 0)))
+      (update-text-caret))
+    (define/private (clear-marked)
+      (when (and marked (send marked active?))
+        (send marked set-marked! #f "" 0 0)))
+    (define/public (get-marked-text) (if marked (send marked get-text) ""))
+
+    ;; tell the host where the caret is, so the OS's candidate window appears next to it
+    (define caret-host? (object-method-arity-includes? host-win 'set-text-caret 4))
+    (define/private (update-text-caret)
+      (when caret-host?
+        (unless marked (set! marked (new marked-text% [root root])))
+        (define r (or (send marked get-caret-rect)
+                      (send marked caret-rect-of (key-target))))
+        (when r
+          (send host-win set-text-caret (vector-ref r 0) (vector-ref r 1) (vector-ref r 2) (vector-ref r 3)))))
 
     ;; ------------------------------------------------------------
     ;; cursor

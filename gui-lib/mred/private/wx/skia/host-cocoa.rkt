@@ -314,7 +314,9 @@
 (define use-iosurface? (and IOSurfaceCreate
                             (not (equal? (getenv "PLT_SKIA_PRESENT") "cgimage"))
                             (not force-argb?)))
-(import-class NSNumber)
+(import-class NSNumber NSAttributedString)
+(import-protocol NSTextInputClient)
+(define NSNotFound (sub1 (arithmetic-shift 1 63)))
 (define (make-iosurface pw ph)
   (define (key n) (get-ffi-obj n iosurface-lib _pointer))
   (define (num n) (tell NSNumber numberWithLong: #:type _long n))
@@ -422,7 +424,62 @@
   (define win (get-ivar view owner))
   (when win (send win apply-cursor)))
 
+;; Text input (NSTextInputClient). A key press that is not a shortcut or a special key
+;; goes through the input system ([view interpretKeyEvents:]), which calls back
+;; insertText: (text, possibly composed: a dead key followed by a letter, an IME's
+;; conversion), setMarkedText: (the composition so far, shown by the platform at the caret)
+;; or doCommandBySelector: (not text: handled as an ordinary key press). Plain characters
+;; still arrive as key-down events with that character, so keymaps and on-char see them.
+(define current-key-evt #f)      ; the key press being interpreted
+(define key-produced? #f)        ; did the input system produce text/marked text/a command for it
+(define marked-text "")          ; composition in progress ("" = none)
+(define marked-sel (cons 0 0))
+
+(define (->string s)
+  ;; an NSString or NSAttributedString
+  (cond
+    [(not s) ""]
+    [(tell #:type _BOOL s isKindOfClass: (tell NSAttributedString class))
+     (tell #:type _NSString s string)]
+    [else (tell #:type _NSString s description)]))
+
+(define (send-marked view str start len)
+  (set! marked-text str)
+  (set! marked-sel (cons start len))
+  (call-handler view (hevent 'marked start len #f null null #f #f str 0 0 0
+                             (if current-key-evt (evt-time current-key-evt) 0))))
+
+(define (insert-text view str)
+  (set! key-produced? #t)
+  (define had-marked? (positive? (string-length marked-text)))
+  (when had-marked? (send-marked view "" 0 0))
+  (define evt current-key-evt)
+  (define chars (and evt (tell #:type _NSString evt characters)))
+  (cond
+    [(and evt (not had-marked?) (equal? str chars) (= 1 (string-length str)))
+     ;; an ordinary key: a key-down event with its character
+     (key-event view evt 'key-down)]
+    [(positive? (string-length str))
+     (call-handler view (hevent 'text #f #f #f null null #f #f str 0 0 0
+                                (if evt (evt-time evt) 0)))]
+    [else (void)]))
+
 (define (key view evt kind)
+  (define flags (tell #:type _NSUInteger evt modifierFlags))
+  (define mods (mods-of flags))
+  (cond
+    [(and (eq? kind 'key-down)
+          (or (positive? (string-length marked-text))
+              (and (null? (remq 'shift (remq 'caps (remq 'alt mods))))
+                   (not (map-key-code (tell #:type _ushort evt keyCode))))))
+     ;; text, or anything while composing: through the input system
+     (set! current-key-evt evt)
+     (set! key-produced? #f)
+     (tellv view interpretKeyEvents: (tell NSArray arrayWithObject: evt))
+     (set! current-key-evt #f)]
+    [else (key-event view evt kind)]))
+
+(define (key-event view evt kind)
   (define flags (tell #:type _NSUInteger evt modifierFlags))
   (define code (tell #:type _ushort evt keyCode))
   (define chars (tell #:type _NSString evt characters))
@@ -455,6 +512,7 @@
 ;; the content view
 
 (define-objc-class RacketSkiaView NSView
+  #:protocols (NSTextInputClient)
   [owner]
   [-a _BOOL (isFlipped) #t]
   [-a _BOOL (acceptsFirstResponder) #t]
@@ -486,7 +544,46 @@
                             (d (tell #:type _CGFloat e scrollingDeltaY))
                             0 (evt-time e)))]
   [-a _void (keyDown: [_id e]) (key self e 'key-down)]
-  [-a _void (keyUp: [_id e]) (key self e 'key-up)]
+  [-a _void (keyUp: [_id e]) (key-event self e 'key-up)]
+  ;; NSTextInputClient
+  [-a _void (insertText: [_id str] replacementRange: [_NSRange r])
+      (insert-text self (->string str))]
+  [-a _void (setMarkedText: [_id str] selectedRange: [_NSRange sel] replacementRange: [_NSRange r])
+      (set! key-produced? #t)
+      (define s (->string str))
+      ;; ranges are in UTF-16 units; the composition is short, convert through a Racket string
+      (define (cp i) (let loop ([k 0] [u 0])
+                       (if (or (>= k (string-length s)) (>= u i)) k
+                           (loop (add1 k) (+ u (if (> (char->integer (string-ref s k)) #xFFFF) 2 1))))))
+      (define start (cp (NSRange-location sel)))
+      (send-marked self s start (- (cp (+ (NSRange-location sel) (NSRange-length sel))) start))]
+  [-a _void (unmarkText)
+      (when (positive? (string-length marked-text)) (send-marked self "" 0 0))]
+  [-a _BOOL (hasMarkedText) (positive? (string-length marked-text))]
+  [-a _NSRange (markedRange)
+      (if (positive? (string-length marked-text))
+          (make-NSRange 0 (string-length marked-text))
+          (make-NSRange NSNotFound 0))]
+  [-a _NSRange (selectedRange)
+      (make-NSRange (car marked-sel) (cdr marked-sel))]
+  [-a _id (validAttributesForMarkedText) (tell NSArray array)]
+  [-a _id (attributedSubstringForProposedRange: [_NSRange r] actualRange: [_pointer ar]) #f]
+  [-a _NSUInteger (characterIndexForPoint: [_NSPoint p]) NSNotFound]
+  [-a _NSRect (firstRectForCharacterRange: [_NSRange r] actualRange: [_pointer ar])
+      ;; the caret the platform reported (window points, y down) -> screen (y up)
+      (define win (get-ivar self owner))
+      (define c (and win (send win get-text-caret)))
+      (define w (tell self window))
+      (define-values (x y cw ch) (if c (apply values c) (values 0 0 1 16)))
+      (define in-win (tell #:type _NSPoint self convertPoint: #:type _NSPoint (make-NSPoint x (+ y ch))
+                           toView: #f))
+      (define r2 (tell #:type _NSRect w convertRectToScreen:
+                       #:type _NSRect (make-NSRect in-win (make-NSSize cw ch))))
+      r2]
+  [-a _void (doCommandBySelector: [_SEL sel])
+      ;; not text (Return, arrows, Delete, Escape ... without a composition): an ordinary key
+      (set! key-produced? #t)
+      (when current-key-evt (key-event self current-key-evt 'key-down))]
   [-a _void (cursorUpdate: [_id e])
       (define win (get-ivar self owner))
       (when win (send win apply-cursor))])
@@ -539,6 +636,10 @@
     (super-new)
 
     (define/public (get-handler) handler)
+    ;; the text caret of the focused control (window points, y down), for input methods
+    (define text-caret #f)
+    (define/public (set-text-caret x y w h) (set! text-caret (list x y w h)))
+    (define/public (get-text-caret) text-caret)
     (define/public (get-eventspace-or-false)
       (define es (and get-eventspace (get-eventspace)))
       (and es (not (eventspace-shutdown? es)) es))
