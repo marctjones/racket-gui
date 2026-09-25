@@ -149,17 +149,29 @@
   (define origin (and sway? (sway-content-origin "GTK Host")))
   (when origin
     (define (sway-cmd fmt . args) (system (string-append "swaymsg -q " (apply format fmt args))))
-    (set! events null)
-    (sway-cmd "'seat - cursor set ~a ~a'" (+ (car origin) cx 25) (+ (cdr origin) cy 15))
-    (sway-cmd "'seat - cursor press button1'")
-    (sway-cmd "'seat - cursor release button1'")
-    (check-true (wait-until (lambda () (member '(mouse left-up 25 15 #f) events)))
-                (format "a click through the compositor reaches the canvas: ~s" (reverse events)))
+    ;; a pointer click through the compositor, when the seat has a pointer (a headless
+    ;; sway session without input devices has none)
+    (define seat-caps
+      (with-handlers ([exn:fail? (lambda (e) 0)])
+        (hash-ref (car (string->jsexpr (with-output-to-string (lambda () (system "swaymsg -t get_seats")))))
+                  'capabilities 0)))
+    (when (odd? seat-caps)
+      (set! events null)
+      (sway-cmd "'seat - cursor set ~a ~a'" (+ (car origin) cx 25) (+ (cdr origin) cy 15))
+      (sway-cmd "'seat - cursor press button1'")
+      (sway-cmd "'seat - cursor release button1'")
+      (check-true (wait-until (lambda () (member '(mouse left-up 25 15 #f) events)))
+                  (format "a click through the compositor reaches the canvas: ~s" (reverse events))))
     (when (find-executable-path "wtype")
       (send tf set-value "")
       (send tf focus)
+      (sway-cmd "'[title=\"GTK Host\"] focus'")
       (pump-events)
-      (system "wtype 'wayland é'")
+      ;; wtype's virtual keyboard: -s 300 waits for the compositor to give it the focus
+      ;; (without it, the first key is lost with native GTK windows too)
+      ;; (in a UTF-8 locale: wtype decodes its argument with the locale's encoding)
+      (system* (find-executable-path "env") "LC_ALL=C.UTF-8"
+               (find-executable-path "wtype") "-s" "300" (string->bytes/utf-8 "wayland é"))
       (check-true (wait-until (lambda () (equal? (send tf get-value) "wayland é")))
                   (format "typing through the compositor (wtype): ~s" (send tf get-value)))))
 
@@ -169,7 +181,8 @@
   (when (and origin (find-executable-path "wtype") (find-executable-path "wl-paste"))
     (check-equal? (with-output-to-string (lambda () (system "wl-paste -n"))) "from racket"
                   "another process reads our clipboard")
-    (system "printf 'from outside' | wl-copy")
+    ;; wl-copy stays in the background serving the selection: detach it from our ports
+    (system "printf 'from outside' | wl-copy >/dev/null 2>&1")
     (check-true (wait-until (lambda () (equal? (send the-clipboard get-clipboard-string 0) "from outside")))
                 "we read another process's clipboard"))
   (define img (make-bitmap 8 6))
@@ -215,4 +228,5 @@
   (set! events null)
   (skia-close w)
   (check-not-false (member '(close) events) "the close box (a GDK delete event) closes the frame")
-  (check-false (send f is-shown?)))
+  (check-false (send f is-shown?))
+  (void (system "pkill -x wl-copy >/dev/null 2>&1")))
