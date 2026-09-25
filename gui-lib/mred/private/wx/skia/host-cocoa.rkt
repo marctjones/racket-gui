@@ -815,6 +815,8 @@
     (define/public (make-frame-bitmap w h s)
       (and metal (send metal make-frame-bitmap w h s)))
     (define/public (get-metal) metal)
+    ;; frame pacing (metal-cocoa.rkt): ms the surface should wait before its next frame
+    (define/public (present-delay) (if metal (send metal present-delay) 0.0))
 
     (define/public (present bm [rects #f])
       (cond

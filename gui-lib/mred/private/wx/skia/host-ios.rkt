@@ -3,7 +3,8 @@
 ;; (racket-mobile/ios-app/RacketHost.m, built with -DGUI_RUNNER):
 ;;   app_wait_event / app_event_fd   the input queue and its wake-up pipe
 ;;   app_present                     a BGRA frame -> CGImage -> the view's layer (CPU path)
-;;   app_gpu_*                       the same frame drawn into a Metal drawable (GPU path)
+;;   app_gpu_*                       the Metal drawable; app_gpu_context: the GrDirectContext,
+;;                                   on which the windows' frames are GPU surfaces (gpu.rkt)
 ;;   app_show_keyboard, app_clipboard_*, app_stage
 ;; The device has one screen (`single-surface?`): every frame fills it (the
 ;; UIKit view, inside the safe area and above the soft keyboard), dialogs are
@@ -15,7 +16,8 @@
          racket/draw
          racket/draw/unsafe/cairo
          (only-in racket/draw/private/local get-cairo-surface)
-         "host.rkt")
+         "host.rkt"
+         "gpu.rkt")
 
 (provide host%)
 
@@ -47,6 +49,7 @@
 (define app-gpu-end (ffi "app_gpu_end_frame" (_fun -> _void) (lambda () (void))))
 (define app-gpu-disable (ffi "app_gpu_disable" (_fun -> _void) (lambda () (void))))
 (define app-gpu-paused (ffi "app_gpu_paused" (_fun -> _int) (lambda () 0)))
+(define app-gpu-context (ffi "app_gpu_context" (_fun -> _pointer) (lambda () #f)))
 
 (define EV_DOWN 1) (define EV_MOVE 2) (define EV_UP 3) (define EV_CHAR 4)
 (define EV_KEY 5) (define EV_WHEEL 6) (define EV_RESIZE 7) (define EV_HOVER 8)
@@ -124,6 +127,10 @@
     (define/public (set-position nx ny) (void))
     (define/public (get-position) (values x y))
     (define/public (get-backing-scale) (send host backing-scale))
+    ;; the frame: a GPU surface on the host's context when frames are on the GPU
+    (define/public (make-frame-bitmap fw fh s) (send host make-frame-bitmap fw fh s))
+    ;; in the background, iOS forbids GPU work: the surface waits (and keeps what is dirty)
+    (define/public (can-render?) (send host can-render?))
     (define/public (present bm [rects #f])
       (set! frame bm)
       (send host composite!))
@@ -203,13 +210,63 @@
     (define gpu? (and (not (eq? present-mode 'cpu))
                       (= 1 (app-gpu-available))))
     (define gpu-failures 0)
-    (define/public (get-present-path) (if gpu? 'gpu 'cpu))
+    ;; GPU window frames (the default with a GPU): the surfaces render with Skia on Metal into
+    ;; frames on RacketHost.m's GrDirectContext, and presenting composites them on the GPU into
+    ;; the drawable. Otherwise frames are CPU bitmaps, uploaded when presented (gpu?) or shown
+    ;; as a CGImage.
+    (define gpu-context (and gpu? (gpu-requested?) (app-gpu-context)))
+    (define/public (get-present-path) (cond [(and gpu? gpu-context) 'gpu-frames] [gpu? 'gpu] [else 'cpu]))
+    (define/public (make-frame-bitmap fw fh s)
+      (and gpu-context (make-gpu-bitmap gpu-context fw fh #:backing-scale s)))
+    (define/public (can-render?) (or (not gpu-context) (zero? (app-gpu-paused))))
 
     (define/public (composite!)
       (call-with-semaphore lock (lambda () (do-composite!))))
 
     (define/private (do-composite!)
       (define shown (for/list ([w (in-list windows)] #:when (send w get-frame)) w))
+      (cond
+        [(and gpu? gpu-context (pair? shown)
+              (for/and ([w (in-list shown)]) (gpu-bitmap? (send w get-frame))))
+         (set! last-frame #f)
+         (cond
+           [(composite-gpu! shown)
+            (set! present-count (add1 present-count))
+            (when (pair? shot-requests) (serve-shots! (screen-image-of shown)))]
+           ;; no drawables any more: show the frames on the CPU path (they are read back)
+           [(not gpu?) (composite-cpu! shown)])]
+        [else (composite-cpu! shown)]))
+
+    ;; The GPU path: each window's frame, a GPU surface, is drawn into the drawable (device
+    ;; pixels, back to front; a dialog dims what is below it). Nothing is copied through the CPU.
+    (define/private (composite-gpu! shown)
+      (cond
+        [(= 1 (app-gpu-paused)) #t] ; backgrounded: nothing may be drawn; the next expose repaints
+        [else
+         (define canvas (app-gpu-begin (exact->inexact screen-w) (exact->inexact screen-h) scale))
+         (cond
+           [canvas
+            (set! gpu-failures 0)
+            (unless gpu-frames-logged?
+              (set! gpu-frames-logged? #t)
+              (app-stage (format "skia host: GPU frames, composited on the GPU (~ax~a pt at ~a)" screen-w screen-h scale)))
+            (for ([win (in-list (reverse shown))])
+              (define-values (x y) (send win get-position))
+              (when (send win is-dialog?)
+                (fill-canvas-rect! canvas 0 0 (* scale screen-w) (* scale screen-h) #x4D000000))
+              (draw-gpu-bitmap! canvas (send win get-frame) (* scale x) (* scale y)))
+            (app-gpu-end)
+            #t]
+           [else
+            (set! gpu-failures (add1 gpu-failures))
+            (when (gpu-failures . > . 5)
+              (app-stage "skia host: no Metal drawables; presenting on the CPU path")
+              (set! gpu? #f)
+              (app-gpu-disable))
+            #f])]))
+    (define gpu-frames-logged? #f)
+
+    (define/private (composite-cpu! shown)
       (define bm
         (cond
           ;; one full-screen window: present its frame as is
@@ -217,7 +274,8 @@
                 (not (send (car shown) is-dialog?))
                 (= 1.0 (send (car shown) get-alpha))
                 (let ([f (send (car shown) get-frame)])
-                  (and (= (send f get-width) screen-w)
+                  (and (not (and gpu-context (gpu-bitmap? f))) ; a GPU frame is read back by drawing it
+                       (= (send f get-width) screen-w)
                        (= (send f get-height) screen-h)
                        (= (send f get-backing-scale) scale))))
            (send (car shown) get-frame)]
@@ -293,6 +351,7 @@
     ;; screen dump (tests, the app runner's checks). The frame is written by the thread that
     ;; presents it, right after presenting (never while a window's render thread is drawing
     ;; into it): a request is left for the next present, and every window is re-exposed.
+    ;; GPU frames are read back into a CPU image of the screen for it.
     (define shot-requests null) ; (cons path semaphore) ...
     (define/public (save-screen path)
       (define done (make-semaphore))
@@ -305,6 +364,19 @@
         (with-handlers ([exn:fail? void]) (send bm save-file (car r) 'png))
         (semaphore-post (cdr r)))
       (set! shot-requests null))
+    (define/private (screen-image-of shown)
+      (define bm (make-bitmap screen-w screen-h #f #:backing-scale scale))
+      (define dc (send bm make-dc))
+      (send dc set-background (make-color 242 242 242))
+      (send dc clear)
+      (for ([win (in-list (reverse shown))])
+        (define-values (x y) (send win get-position))
+        (when (send win is-dialog?)
+          (send dc set-brush (make-brush #:color (make-color 0 0 0 0.3)))
+          (send dc set-pen (make-pen #:style 'transparent))
+          (send dc draw-rectangle 0 0 screen-w screen-h))
+        (send dc draw-bitmap (send win get-frame) x y))
+      bm)
 
     ;; ------------------------------------------------------------
     ;; input

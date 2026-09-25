@@ -8,6 +8,13 @@
 ;; dirty rectangles, and `present` copies it, on the GPU, into the layer's next drawable.
 ;; (The drawables rotate, so each would need the dirty regions of the frames it missed;
 ;; a full GPU copy of the frame is simpler and costs about nothing on the GPU.)
+;;
+;; Frame pacing: Core Animation takes at most one drawable per display refresh, and when
+;; frames come faster (typing, scrolling) `nextDrawable` blocks until one is free, which
+;; blocks the OS thread and so every Racket thread. Instead, frames are spaced at least one
+;; refresh apart: the surface's rendering thread asks `present-delay` and sleeps (a Racket
+;; `sleep`: other threads keep running) *before* rendering, so each frame has the latest
+;; changes. What reaches the screen is unchanged: only one frame per refresh can.
 (require ffi/unsafe
          ffi/unsafe/objc
          racket/class
@@ -28,6 +35,7 @@
 (import-class CAMetalLayer)
 
 (define MTLPixelFormatBGRA8Unorm 80)
+(define trace? (and (getenv "PLT_SKIA_METAL_TRACE") #t))
 
 (define device #f)
 (define queue #f)
@@ -65,6 +73,9 @@
     (tellv layer setFramebufferOnly: #:type _BOOL #t)
     (tellv layer setOpaque: #:type _BOOL #t)
     (tellv layer setMaximumDrawableCount: #:type _NSUInteger 3)
+    ;; PLT_SKIA_METAL_VSYNC=1: present in step with the display (nextDrawable then blocks
+    ;; whenever frames come faster than the display, e.g. while typing)
+    (tellv layer setDisplaySyncEnabled: #:type _BOOL (and (getenv "PLT_SKIA_METAL_VSYNC") #t))
     ;; during a live resize, show the last frame unscaled at the top left until the next one
     (tellv layer setContentsGravity: #:type _NSString "topLeft")
     ;; a layer-hosting view: the caller then turns on wantsLayer
@@ -78,6 +89,19 @@
     (define failures 0)
     ;; per-present timing (ms), for the metrics
     (define last-timing #f)
+
+    (define next-present-at 0.0)
+    ;; ms to wait before rendering the next frame (see frame pacing above)
+    (define/public (present-delay)
+      (max 0.0 (- next-present-at (current-inexact-monotonic-milliseconds))))
+    ;; ms per refresh of the window's screen (60 Hz, 120 Hz with ProMotion, ...)
+    (define/private (refresh-interval)
+      (define w (tell view window))
+      (define sc (and w (tell w screen)))
+      (define fps (if (and sc (tell #:type _BOOL sc respondsToSelector: #:type _SEL (selector maximumFramesPerSecond)))
+                      (tell #:type _NSInteger sc maximumFramesPerSecond)
+                      60))
+      (/ 1000.0 (if (positive? fps) fps 60)))
 
     (define/public (get-context) ctx)
     (define/public (get-last-frame) last-frame)
@@ -126,7 +150,11 @@
            (define t3 (current-inexact-monotonic-milliseconds))
            (set! last-frame bm)
            (set! failures 0)
+           (set! next-present-at (+ t3 (* 0.95 (refresh-interval))))
            (set! last-timing (vector (- t1 t0) (- t2 t1) (- t3 t2)))
+           (when trace? (eprintf "metal present: nextDrawable ~a draw ~a flush+present ~a ms\n"
+                                 (/ (round (* 100 (- t1 t0))) 100.) (/ (round (* 100 (- t2 t1))) 100.)
+                                 (/ (round (* 100 (- t3 t2))) 100.)))
            #t]
           [else
            (set! failures (add1 failures))

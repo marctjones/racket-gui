@@ -223,6 +223,20 @@
       (define ps (reverse (filter (lambda (p) (> p t0)) paints)))
       (report-many! 'typing "burst_frame_interval" (for/list ([a ps] [b (if (pair? ps) (cdr ps) null)]) (- b a))))))
 
+;; typing at a person's pace (a key every 80 ms), not as fast as the program goes idle: with
+;; frame pacing (one frame per display refresh), keys that come faster than the display
+;; wait for the next refresh, which the fast `typing` scenario measures as latency
+(define (scenario-typing-paced)
+  (with-editor-frame "metrics typing paced"
+    (lambda (f ec t win)
+      (send t set-position (send t last-position))
+      (define-values (arr lat idle)
+        (for/lists (l-arr l-lat l-idle) ([c (in-string "(define (greet name) (string-append \"hello \" name)) ; paced")])
+          (settle 80)
+          (measure-one (lambda () (type-key! win c)))))
+      (report-many! 'typing-paced "input_to_paint" lat)
+      (report-many! 'typing-paced "input_to_idle" idle))))
+
 (define (scenario-scroll)
   (with-editor-frame "metrics scroll" #:lines 400
     (lambda (f ec t win)
@@ -471,6 +485,7 @@
   (define t0 (now))
   (case s
     [(typing) (scenario-typing)]
+    [(typing-paced) (scenario-typing-paced)]
     [(scroll) (scenario-scroll)]
     [(animation) (scenario-animation)]
     [(menu) (scenario-menu)]

@@ -49,6 +49,12 @@
             #:eventspace (lambda () (es))))
 
     (define/public (get-host-window) host-win)
+    ;; optional host-window methods: the frame bitmap (a GPU surface; see gpu.rkt), whether
+    ;; rendering is possible now (iOS in the background may not use the GPU), frame pacing
+    (define host-frame? (object-method-arity-includes? host-win 'make-frame-bitmap 3))
+    (define host-can-render? (object-method-arity-includes? host-win 'can-render? 0))
+    (define host-paced? (object-method-arity-includes? host-win 'present-delay 0))
+
     (when (object-method-arity-includes? host-win 'set-owner! 1)
       (send host-win set-owner! this))
 
@@ -132,6 +138,11 @@
                  ;; a callback is running: wait for its end, or for it to pause
                  [(and deferred? (not (sync/timeout 0.002 (system-idle-evt)))) (wait start)]
                  [else (void)])))
+           ;; frame pacing: a host that shows at most one frame per display refresh (Metal)
+           ;; says how long to wait; waiting here, before rendering, keeps frames fresh
+           (when host-paced?
+             (define d (send host-win present-delay))
+             (when (d . > . 0.0) (sleep (/ d 1000.0))))
            (set! render-pending? #f)
            (with-handlers ([exn:fail? (lambda (e)
                                         ((error-display-handler)
@@ -150,10 +161,6 @@
     (define frozen? #f)
     (define/public (set-frozen! on?) (set! frozen? on?) (unless on? (invalidate)))
 
-    ;; The host may provide the frame bitmap (a GPU surface; see gpu.rkt), and may be
-    ;; unable to render for a while (iOS in the background may not use the GPU).
-    (define host-frame? (object-method-arity-includes? host-win 'make-frame-bitmap 3))
-    (define host-can-render? (object-method-arity-includes? host-win 'can-render? 0))
     (define bm-from-host? #f)
     (define/private (make-frame-bitmap pw ph s)
       (when (and bm bm-from-host?)

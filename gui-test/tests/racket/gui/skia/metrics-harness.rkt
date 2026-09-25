@@ -6,7 +6,7 @@
 ;;
 ;;   racket metrics-harness.rkt [--runs 3] [--backends native,skia]
 ;;          [--scenarios typing,scroll,animation,menu,dialog,resize] [--drracket] [--screen]
-;;          [--out results.jsonl]
+;;          [--out results.jsonl] [--skia-metrics dir]
 ;;
 ;; Preferences go to a private PLTUSERHOME per run. Opens windows on screen.
 (require racket/cmdline
@@ -26,10 +26,11 @@
 (define screen? #f)
 (define out-file #f)
 (define headed? #f)
+(define skia-metrics-dir #f)
 (command-line
  #:once-each
  [("--runs") n "runs per backend (default 3)" (set! runs (string->number n))]
- [("--backends") b "comma-separated: native,skia,skia-before (skia-before: whole-window redraw and CGImage present)"
+ [("--backends") b "comma-separated: native,skia,skia-cpu,skia-before (skia: GPU window surfaces where available; skia-cpu: CPU frames, PLT_SKIA_GPU=0; skia-before: whole-window redraw and CGImage present)"
                   (set! backends (string-split b ","))]
  [("--scenarios") s "comma-separated scenario names" (set! scenarios (string-split s ","))]
  [("--drracket") "also DrRacket startup and typing (a process of its own)" (set! drracket? #t)]
@@ -37,17 +38,19 @@
  [("--out") f "JSON lines output (default: a temporary file)" (set! out-file f)]
  [("--headed") "skia runs in real, activated, key windows (as the native backend always does);
                 without it the skia host never takes the focus (PLT_SKIA_NO_ACTIVATE=1)"
-               (set! headed? #t)])
+               (set! headed? #t)]
+ [("--skia-metrics") d "also record PLT_SKIA_METRICS for skia runs, one file per child in <d> (summarize with metrics-report.rkt)"
+                     (set! skia-metrics-dir d)])
 
 (define out (or out-file (path->string (make-temporary-file "skia-harness-~a.jsonl"))))
 (define racket (find-system-path 'exec-file))
 
-(define (env-for backend home)
+(define (env-for backend home [metrics-file #f])
   (define e (environment-variables-copy (current-environment-variables)))
   (environment-variables-set! e #"PLTUSERHOME" (string->bytes/utf-8 (path->string home)))
-  (for ([k '(#"PLT_GUI_BACKEND" #"PLT_DRAW_BACKEND" #"PLT_SKIA_HOST" #"PLT_SKIA_METRICS")])
+  (for ([k '(#"PLT_GUI_BACKEND" #"PLT_DRAW_BACKEND" #"PLT_SKIA_HOST" #"PLT_SKIA_METRICS" #"PLT_SKIA_GPU")])
     (environment-variables-set! e k #f))
-  (when (member backend '("skia" "skia-before"))
+  (when (member backend '("skia" "skia-cpu" "skia-before"))
     (environment-variables-set! e #"PLT_GUI_BACKEND" #"skia")
     (environment-variables-set! e #"PLT_DRAW_BACKEND" #"skia"))
   ;; skia-before: the skia platform as it was before incremental redraw: every change
@@ -63,12 +66,24 @@
     (environment-variables-set! e #"PLT_GUI_BACKEND" #"skia")
     (environment-variables-set! e #"PLT_DRAW_BACKEND" #"skia"))
   (environment-variables-set! e #"PLT_SKIA_PRESENT" (and (equal? backend "skia-before") #"cgimage"))
+  (when (and metrics-file (member backend '("skia" "skia-cpu" "skia-before")))
+    (environment-variables-set! e #"PLT_SKIA_METRICS" (string->bytes/utf-8 metrics-file)))
+  ;; skia-cpu and skia-before: CPU frames (no GPU window surfaces)
+  (when (member backend '("skia-cpu" "skia-before"))
+    (environment-variables-set! e #"PLT_SKIA_GPU" #"0"))
   e)
 
 (define (run-child backend run names)
   (define home (make-temporary-directory "skia-harness-home-~a"))
   (define ok?
-    (parameterize ([current-environment-variables (env-for backend home)])
+    (parameterize ([current-environment-variables
+                    (env-for backend home
+                             (and skia-metrics-dir
+                                  (begin
+                                    (make-directory* skia-metrics-dir)
+                                    (path->string (build-path skia-metrics-dir
+                                                              (format "~a-~a-~a.jsonl" backend run
+                                                                      (string-join names "+")))))))])
       (apply system* racket (path->string scenarios-module) backend (number->string run) out names)))
   (delete-directory/files home #:must-exist? #f)
   (unless ok? (eprintf "harness: ~a run ~a ~a failed\n" backend run names)))
