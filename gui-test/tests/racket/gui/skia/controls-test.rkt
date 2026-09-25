@@ -209,3 +209,11 @@
   (send lec focus) (check-false (skia-soft-keyboard?) "locked editor: no soft keyboard")
   (send tf focus) (check-true (skia-soft-keyboard?) "text-field%: soft keyboard")
   (send f show #f))
+
+;; ------------------------------------------------------------ clipboard images (the-clipboard API)
+(let ()
+  (define bm (make-bitmap 8 8))
+  (send (send bm make-dc) clear)
+  (send the-clipboard set-clipboard-bitmap bm 0)
+  (define got (send the-clipboard get-clipboard-bitmap 0))
+  (check-true (and got (= 8 (send got get-width))) "a bitmap on the clipboard comes back"))

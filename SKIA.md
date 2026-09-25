@@ -179,6 +179,7 @@ own event loops can be driven.
 | present-cocoa-test | macOS: both ways of turning a frame into a CGImage give the same pixels; IOSurface presentation after partial updates shows exactly the frame |
 | redraw-test | incremental redraw: changes repaint only their views' areas, and the frame equals a full redraw after label, check box, canvas, typing, relayout, list scrolling, popup and resize changes |
 | metrics-test | `PLT_SKIA_METRICS`: input, frame, memory, first-frame records and the summarizer |
+| clipboard-cocoa-test | macOS: clipboard images through the host on a private pasteboard (PNG round trip, TIFF-only images from other applications, text) |
 | halfdraw-test | no frame in the middle of a callback (view-tree changes, direct canvas drawing), but frames for callbacks that sleep to animate or compute for long |
 | live-cocoa-test | macOS, `PLT_SKIA_LIVE=1` only: real NSEvents to a visible window (click, typing) |
 | ime-test | composition: marked text drawn at the caret of an editor or text field without changing it, commit inserts, dead keys, cancel; frames consistent |
@@ -316,8 +317,9 @@ during the later live runs, which the AppKit tests do not need).
   (`make-gl-bitmap` and `'gl` canvases raise `exn:fail:unsupported`).
 * Printing writes a PDF to the temporary directory (logged on `racket/gui`).
 * Image cursors show the arrow; only the standard cursor shapes are mapped.
-* Clipboard: text only across processes; other types (e.g. editor snips)
-  stay in-process. No clipboard bitmaps on macOS yet.
+* Clipboard: text and images across processes (macOS: PNG, and TIFF for other
+  applications; iOS: UIPasteboard PNG); other types (e.g. editor snips) stay
+  in-process.
 * Frames render in a Racket thread of their own (so that programs animating
   inside a callback are seen); a render waits up to 100 ms for a canvas that
   is drawing into its backing store.

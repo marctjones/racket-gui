@@ -314,7 +314,19 @@
 (define use-iosurface? (and IOSurfaceCreate
                             (not (equal? (getenv "PLT_SKIA_PRESENT") "cgimage"))
                             (not force-argb?)))
-(import-class NSNumber NSAttributedString)
+(import-class NSNumber NSAttributedString NSData)
+
+;; the general pasteboard, or a private one named by PLT_SKIA_PASTEBOARD (tests)
+(define (the-pasteboard)
+  (define n (getenv "PLT_SKIA_PASTEBOARD"))
+  (if n
+      (tell NSPasteboard pasteboardWithName: #:type _NSString n)
+      (tell NSPasteboard generalPasteboard)))
+(define (nsdata->bytes d)
+  (define n (tell #:type _NSUInteger d length))
+  (define b (make-bytes n))
+  (memcpy b (tell #:type _pointer d bytes) n)
+  b)
 (import-protocol NSTextInputClient)
 (define NSNotFound (sub1 (arithmetic-shift 1 63)))
 (define (make-iosurface pw ph)
@@ -907,16 +919,43 @@
     (define/public (clipboard-text)
       (atomically
        (with-autorelease
-         (tell #:type _NSString (tell NSPasteboard generalPasteboard)
-               stringForType: NSPasteboardTypeString))))
+         (tell #:type _NSString (the-pasteboard) stringForType: NSPasteboardTypeString))))
     (define/public (set-clipboard-text! s)
       (atomically
        (with-autorelease
-         (define pb (tell NSPasteboard generalPasteboard))
+         (define pb (the-pasteboard))
          (tellv pb clearContents)
          (tell #:type _BOOL pb setString: #:type _NSString s forType: NSPasteboardTypeString))))
-    (define/public (clipboard-bitmap) #f)
-    (define/public (set-clipboard-bitmap! bm) (void))
+    ;; images: PNG (and TIFF, which many Mac applications read) on the pasteboard
+    (define/public (clipboard-bitmap)
+      (define png
+        (atomically
+         (with-autorelease
+           (define pb (the-pasteboard))
+           (define d (or (tell pb dataForType: #:type _NSString "public.png")
+                         (let ([tiff (tell pb dataForType: #:type _NSString "public.tiff")])
+                           (and tiff
+                                (let ([rep (tell NSBitmapImageRep imageRepWithData: tiff)])
+                                  (and rep
+                                       (tell rep representationUsingType: #:type _NSUInteger 4 ; PNG
+                                             properties: (tell NSDictionary dictionary))))))))
+           (and d (nsdata->bytes d)))))
+      (and png
+           (with-handlers ([exn:fail? (lambda (e) #f)])
+             (read-bitmap (open-input-bytes png) 'png/alpha))))
+    (define/public (set-clipboard-bitmap! bm)
+      (define o (open-output-bytes))
+      (send bm save-file o 'png)
+      (define png (get-output-bytes o))
+      (atomically
+       (with-autorelease
+         (define pb (the-pasteboard))
+         (define data (tell NSData dataWithBytes: #:type _bytes png length: #:type _NSUInteger (bytes-length png)))
+         (tellv pb clearContents)
+         (tellv pb setData: data forType: #:type _NSString "public.png")
+         (define rep (tell NSBitmapImageRep imageRepWithData: data))
+         (when rep
+           (tellv pb setData: (tell rep TIFFRepresentation) forType: #:type _NSString "public.tiff")))))
 
     (define/public (bell) (NSBeep))
     (define/public (has-hover?) #t)
