@@ -43,7 +43,9 @@
                      (set! skia-metrics-dir d)])
 
 (define out (or out-file (path->string (make-temporary-file "skia-harness-~a.jsonl"))))
-(define racket (find-system-path 'exec-file))
+;; `racket` found through PATH is a relative exec-file, which system* does not search for
+(define racket (let ([e (find-system-path 'exec-file)])
+                 (or (and (relative-path? e) (find-executable-path e)) e)))
 
 (define (env-for backend home [metrics-file #f])
   (define e (environment-variables-copy (current-environment-variables)))

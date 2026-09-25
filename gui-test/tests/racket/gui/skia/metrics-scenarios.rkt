@@ -12,7 +12,8 @@
 ;;    (for the skia platform this includes rendering the window and handing it
 ;;    to AppKit; for the native backend AppKit draws later, outside Racket).
 ;; Input is injected as real NSEvents given to the NSWindow (sendEvent:), or
-;; posted to the application queue where a menu's tracking loop must see them.
+;; posted to the application queue where a menu's tracking loop must see them; on Linux
+;; as GdkEvents dispatched by GTK (the native gtk backend and the skia GTK host alike).
 ;;
 ;;   racket metrics-scenarios.rkt <backend-name> <run> <out-file> <scenario> ...
 ;; Scenarios: typing scroll animation menu dialog resize drracket
@@ -23,7 +24,6 @@
          racket/string
          ffi/unsafe
          ffi/unsafe/objc
-         (only-in mred/private/wx/cocoa/types _NSString)
          (only-in mred/private/wx/skia/metrics process-rss-kb process-footprint-kb since-process-start))
 
 (define args (current-command-line-arguments))
@@ -110,66 +110,19 @@
   (define idle (wait-idle))
   (values (and arr (- arr t0)) (and p (- p arr)) (and arr (- idle arr))))
 
-;; ------------------------------------------------------------ NSEvents
-(import-class NSApplication NSEvent)
+;; ------------------------------------------------------------ input
+;; ns-window, mouse-event, key-event, send-event!, post-event!, type-key!, PAGE-DOWN:
+;; NSEvents on macOS, GdkEvents on Linux (metrics-input.rkt)
+(require "metrics-input.rkt")
 (define-cstruct _NSPoint ([x _double] [y _double]))
 (define-cstruct _NSSize ([width _double] [height _double]))
 (define-cstruct _NSRect ([origin _NSPoint] [size _NSSize]))
-(define app (tell NSApplication sharedApplication))
-
-(define (ns-window title #:prefix? [prefix? #f])
-  (define wins (tell app windows))
-  (for/or ([i (in-range (tell #:type _long wins count))])
-    (define w (tell wins objectAtIndex: #:type _long i))
-    (define t (tell #:type _NSString w title))
-    (and t
-         (if prefix?
-             (and (>= (string-length t) (string-length title)) (equal? (substring t 0 (string-length title)) title))
-             (equal? t title))
-         (tell #:type _BOOL w isVisible)
-         w)))
-(define (content-height win)
-  (NSSize-height (NSRect-size (tell #:type _NSRect (tell win contentView) frame))))
 
 ;; a point of `area` (client coords) in its window's coordinates
 (define (area->window area x y)
   (define-values (sx sy) (send area client->screen x y))
   (define-values (fx fy) (send (send area get-top-level-window) client->screen 0 0))
   (values (- sx fx) (- sy fy)))
-
-(define (mouse-event win type x y)
-  (tell NSEvent mouseEventWithType: #:type _long type
-        location: #:type _NSPoint (make-NSPoint (exact->inexact x) (- (content-height win) y))
-        modifierFlags: #:type _long 0
-        timestamp: #:type _double 0.0
-        windowNumber: #:type _long (tell #:type _long win windowNumber)
-        context: #:type _pointer #f
-        eventNumber: #:type _long 0
-        clickCount: #:type _long 1
-        pressure: #:type _float 1.0))
-(define (key-event win chars key-code [type 10] [flags 0])
-  (tell NSEvent keyEventWithType: #:type _long type
-        location: #:type _NSPoint (make-NSPoint 0.0 0.0)
-        modifierFlags: #:type _long flags
-        timestamp: #:type _double 0.0
-        windowNumber: #:type _long (tell #:type _long win windowNumber)
-        context: #:type _pointer #f
-        characters: #:type _NSString chars
-        charactersIgnoringModifiers: #:type _NSString chars
-        isARepeat: #:type _BOOL #f
-        keyCode: #:type _ushort key-code))
-(define (send-event! win e) (tellv win sendEvent: e))
-(define (post-event! e) (tellv app postEvent: e atStart: #:type _BOOL #f))
-(define (type-key! win c [code 0])
-  (define str (if (char? c) (string c) c))
-  (send-event! win (key-event win str code))
-  (send-event! win (key-event win str code 11)))
-;; A native NSButton tracks the mouse in a loop of its own that reads the application queue,
-;; so the release is queued first and the press is given to the window.
-(define (click! win x y [down 1] [up 2])
-  (post-event! (mouse-event win up x y))
-  (send-event! win (mouse-event win down x y)))
-(define PAGE-DOWN (string (integer->char #xF72D)))
 
 ;; ------------------------------------------------------------ memory
 (define peak-rss 0)
@@ -426,8 +379,12 @@
 ;; ------------------------------------------------------------ input to screen (external check)
 ;; Needs the screen-recording permission (CGWindowListCreateImage of another
 ;; window's pixels) and posting CGEvents to this process; skipped when absent.
-(define cg (ffi-lib "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"))
-(define CGPreflightScreenCaptureAccess (get-ffi-obj "CGPreflightScreenCaptureAccess" cg (_fun -> _bool) (lambda () (lambda () #f))))
+(define cg (and (eq? (system-type) 'macosx)
+                (ffi-lib "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")))
+(define CGPreflightScreenCaptureAccess
+  (if cg
+      (get-ffi-obj "CGPreflightScreenCaptureAccess" cg (_fun -> _bool) (lambda () (lambda () #f)))
+      (lambda () #f)))
 (define (scenario-screen)
   (cond
     [(not (CGPreflightScreenCaptureAccess))
