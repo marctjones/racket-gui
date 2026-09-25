@@ -4,6 +4,7 @@
 ;; pixels. macOS only; no window is shown.
 (require racket/class
          racket/draw
+         (only-in racket/draw/private/local release-bitmap-storage)
          rackunit)
 
 (when (eq? (system-type) 'macosx)
@@ -33,7 +34,7 @@
 (when (eq? (system-type) 'macosx)
   (define host% (dynamic-require 'mred/private/wx/skia/host-cocoa 'host%))
   (define host (new host%))
-  (define win (send host make-window void #:title "present test" #:w 60 #:h 40))
+  (define win (send host make-window void #:title "present test" #:w 60 #:h 40 #:gpu? #f))
   (for ([scale '(1.0 2.0)])
     (define bm (make-bitmap 60 40 #f #:backing-scale scale))
     (define dc (send bm make-dc))
@@ -70,3 +71,69 @@
   (define c (cursor-for (vector bm 3 5)))
   (check-true (and c #t))
   (check-eq? (cursor-for (vector bm 3 5)) c "made once per image"))
+
+;; Metal presentation (the default with racket/draw on Skia, unless PLT_SKIA_GPU=0): the
+;; window's frame is a GPU surface, drawn like a bitmap and copied into the CAMetalLayer's
+;; drawable. Its pixels (read back from the GPU) equal the same drawing on a CPU bitmap,
+;; also after partial repaints limited by call-with-gpu-bitmap-clip.
+(when (eq? (system-type) 'macosx)
+  (define host% (dynamic-require 'mred/private/wx/skia/host-cocoa 'host%))
+  (define metal-context (dynamic-require 'mred/private/wx/skia/metal-cocoa 'metal-context))
+  (define gpu-requested? (dynamic-require 'mred/private/wx/skia/gpu 'gpu-requested?))
+  (define clip (dynamic-require 'mred/private/wx/skia/gpu 'call-with-gpu-bitmap-clip))
+  (define host (new host%))
+  (define win (send host make-window void #:title "metal test" #:w 60 #:h 40))
+  (cond
+    [(not (gpu-requested?))
+     (check-false (send win get-metal) "no Metal when GPU surfaces are off")
+     (check-not-equal? (send win get-present-path) 'metal)]
+    [(not (metal-context))
+     (printf "present-cocoa-test: Metal unavailable; skipping the Metal checks\n")]
+    [else
+     (for ([scale '(1.0 2.0)])
+       (define gbm (send win make-frame-bitmap 60 40 scale))
+       (check-true (and gbm #t) "a GPU frame")
+       (define cbm (make-bitmap 60 40 #f #:backing-scale scale))
+       (define (both proc) (for ([bm (list gbm cbm)]) (proc (send bm make-dc) bm)))
+       (both (lambda (dc bm)
+               (send dc set-background (make-color 10 20 30))
+               (send dc clear)
+               (send dc set-pen (make-pen #:style 'transparent))
+               (send dc set-brush (make-brush #:color (make-color 200 100 50)))
+               (send dc draw-rectangle 5 5 10 10)
+               (send dc set-smoothing 'smoothed)
+               (send dc set-brush (make-brush #:color (make-color 0 255 0 0.5)))
+               (send dc draw-rounded-rectangle 20 5 30 20 4)
+               (send dc set-text-foreground (make-color 250 250 250))
+               (send dc draw-text "Ab" 30 20)))
+       (check-true (send win present gbm #f) "presented")
+       (check-eq? (send win get-present-path) 'metal)
+       ;; a partial repaint, strictly inside its rectangle on both
+       (both (lambda (dc bm)
+               (define (go)
+                 (send dc set-clipping-rect 20 5 30 20)
+                 (send dc set-brush (make-brush #:color (make-color 0 0 255)))
+                 (send dc draw-rounded-rectangle 20 5 30 20 4)
+                 (send dc set-clipping-region #f))
+               (if (eq? bm gbm)
+                   (clip gbm (* scale 20) (* scale 5) (* scale 50) (* scale 25) go)
+                   (go))))
+       (check-true (send win present gbm (list (vector 20 5 50 25))) "presented again")
+       (define pw (inexact->exact (* scale 60)))
+       (define ph (inexact->exact (* scale 40)))
+       (define (pixels bm) (let ([b (make-bytes (* 4 pw ph))])
+                             (send bm get-argb-pixels 0 0 pw ph b #f #t #:unscaled? #t)
+                             b))
+       (define g (pixels gbm))
+       (define c (pixels cbm))
+       (define worst (for/fold ([m 0]) ([i (in-range (bytes-length g))])
+                       (max m (abs (- (bytes-ref g i) (bytes-ref c i))))))
+       ;; rasterization may differ in anti-aliased edge pixels only
+       (define off (for/sum ([i (in-range 0 (bytes-length g) 4)])
+                     (if (for/or ([k 4]) (> (abs (- (bytes-ref g (+ i k)) (bytes-ref c (+ i k)))) 48)) 1 0)))
+       (check-true (< off (* 0.01 pw ph)) (format "GPU frame = CPU frame, scale ~a (~a pixels off, worst ~a)" scale off worst))
+       (define (px x y) (send win presented-argb-at (inexact->exact (* scale x)) (inexact->exact (* scale y))))
+       (check-equal? (px 8 8) '(255 200 100 50))
+       (check-equal? (px 35 12) '(255 0 0 255))
+       (check-equal? (px 1 1) '(255 10 20 30))
+       (send gbm release-bitmap-storage))]))

@@ -693,7 +693,8 @@
     (init-field handler
                 [title ""] [x #f] [y #f] [w 100] [h 100]
                 [dialog? #f] [style null]
-                [get-eventspace #f])   ; -> the eventspace of the window's frame, or #f
+                [get-eventspace #f]    ; -> the eventspace of the window's frame, or #f
+                [gpu? #t])             ; #f: present CPU frames even when Metal is available
     (super-new)
 
     (define/public (get-handler) handler)
@@ -738,7 +739,7 @@
     (set-ivar! view owner this)
     (tellv view registerForDraggedTypes: (tell NSArray arrayWithObject: #:type _NSString "public.file-url"))
     ;; GPU window surface (metal-cocoa.rkt): a CAMetalLayer hosted by the view, or #f
-    (define metal (and (metal-context) (new metal-presenter% [view view])))
+    (define metal (and gpu? (metal-context) (new metal-presenter% [view view])))
     (tellv view setWantsLayer: #:type _BOOL #t)
     ;; don't stretch the last frame during a live resize
     (tellv view setLayerContentsPlacement: #:type _NSInteger 11) ; NSViewLayerContentsPlacementTopLeft
@@ -976,9 +977,10 @@
                                 #:dialog? [dialog? #f]
                                 #:parent [parent #f]
                                 #:style [style null]
-                                #:eventspace [get-es #f])
+                                #:eventspace [get-es #f]
+                                #:gpu? [gpu? #t])
       (new cocoa-window% [handler handler] [title title] [x x] [y y] [w w] [h h]
-           [dialog? dialog?] [style style] [get-eventspace get-es]))
+           [dialog? dialog?] [style style] [get-eventspace get-es] [gpu? gpu?]))
 
     (define/public (screen-size all?)
       (define s (tell NSScreen mainScreen))
