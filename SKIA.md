@@ -150,6 +150,36 @@ own event loops can be driven.
 | present-cocoa-test | macOS: both ways of turning a frame into a CGImage give the same pixels |
 | live-cocoa-test | macOS, `PLT_SKIA_LIVE=1` only: real NSEvents to a visible window (click, typing) |
 
+## Metrics (`PLT_SKIA_METRICS=<file>`)
+
+`wx/skia/metrics.rkt` records responsiveness and memory when the environment
+variable `PLT_SKIA_METRICS` names a file (read once, when racket/gui loads; off
+by default, when each hook is a test of one boolean). It works with every host
+(cocoa, headless, ios): input is timed where a host hands an event to a window
+(`surface%`'s `host-event`), frames where the surface renders and calls the
+host's `present`. The file gets JSON lines, appended. Times are milliseconds on
+one monotonic clock, `t` = ms since racket/gui loaded (`start` gives the offset
+to process start where the OS reports it). Summarize with
+`racket gui-test/tests/racket/gui/skia/metrics-report.rkt [--json] <file>...`
+(p50/p95/p99 input-to-present latency overall and per event kind, frame-time and
+interval percentiles, frames over 8.3/16.7 ms, hitches over 50/100 ms, time to
+first frame and to interactive, peak RSS/footprint/Racket memory, GC ms).
+
+| `ev` | fields |
+|---|---|
+| `start` | `t`=0, `pid`, `os`, `arch`, `vm`, `since_process_start_ms` (ms from process start to this record: iOS host `app_elapsed_ms` = since `main()`; macOS `proc_pid_rusage` start time; Linux `/proc/self/stat`; null if unknown), `wall_ms` (epoch ms), `host` (`PLT_SKIA_HOST` or `"default"`), `draw_backend` (`PLT_DRAW_BACKEND` or `"default"`) |
+| `mem` | every second and at exit: `t`, `rss_kb` (resident size: `task_info(MACH_TASK_BASIC_INFO)` on macOS/iOS, `/proc/self/statm` on Linux), `footprint_kb` (macOS/iOS physical footprint, what iOS's memory limit counts; null elsewhere), `racket_kb` (`current-memory-use`), `gc_ms` (`current-gc-milliseconds`, cumulative), `cpu_ms` (`current-process-milliseconds`) |
+| `frame` | one per presented frame: `t` (render start), `win` (window id), `title`, `w`, `h` (points), `render_ms` (drawing the view tree into the window bitmap), `present_ms` (the host's present: CGImage + layer contents on macOS; pixel copy or Metal draw + drawable present on iOS; nothing headless), `frame_ms` (= render + present), `since_prev_ms` (from this window's previous present to this one, null for its first), `late_16`/`late_8` (`frame_ms` over 16.7 / 8.3 ms) |
+| `input` | one per input event (`kind`: `mouse-down` `mouse-up` `mouse-move` `wheel` `key-down` `key-up` `text`), written when it is resolved: `id`, `t` (reached the platform), `dispatch_ms` (until the program's handlers returned), `present_t` (when the host's present returned for the first frame whose rendering started after the dispatch finished), `latency_ms` (= `present_t` - `t`, "input to photon" as far as the process can see it). Events that led to no frame within 2 s have `present_t` and `latency_ms` null |
+| `first-frame` | `t`, `since_process_start_ms`: the first frame presented |
+| `interactive` | `t`, `since_process_start_ms`: the first moment after the first frame when every Racket thread was idle (`system-idle-evt`) |
+| `note` | `t`, `what`, plus free-form fields (e.g. the iOS app runner's app launches) |
+
+Caveats: "present returned" is not the moment the pixels reach the glass (the
+compositor adds up to a frame); an input whose handler changes nothing still
+resolves with the next frame of its window (drawn for another reason), so
+per-kind numbers for `mouse-move` are an upper bound on what the user sees.
+
 ## Status
 
 **M1** (`v0.1.0-wx-skia-m1`): `PLT_GUI_BACKEND=skia racket hello.rkt` shows a

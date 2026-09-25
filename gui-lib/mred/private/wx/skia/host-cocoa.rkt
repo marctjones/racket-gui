@@ -532,6 +532,7 @@
            (tellv win orderOut: #f)])))
     (define/public (is-shown?) shown?)
     (define/public (set-title s) (tellv win setTitle: #:type _NSString s))
+    (define/public (get-title) (tell #:type _NSString win title))
 
     (define/public (set-client-size nw nh)
       (define-values (cx cy) (get-position))

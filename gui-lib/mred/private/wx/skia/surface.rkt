@@ -15,6 +15,7 @@
          "the-host.rkt"
          "view.rkt"
          "theme.rkt"
+         "metrics.rkt"
          "../common/event.rkt"
          "../common/queue.rkt"
          (only-in "../common/local.rkt" get-driver))
@@ -100,6 +101,7 @@
     (define/private (do-render)
       (when (and dirty? (send host-win is-shown?))
         (set! dirty? #f)
+        (define t-start (metrics-now))
         (define-values (w h) (send host-win get-client-size))
         (define s (send host-win get-backing-scale))
         (define pw (max 1 w))
@@ -118,7 +120,10 @@
         (send bm-dc set-origin 0 0)
         (send bm-dc set-clipping-region #f)
         (set! render-count (add1 render-count))
-        (send host-win present bm)))
+        (define t-render (metrics-now))
+        (send host-win present bm)
+        (when t-start
+          (metrics-frame! this (send host-win get-title) t-start t-render (metrics-now) w h))))
 
     ;; ------------------------------------------------------------
     ;; host events
@@ -132,8 +137,14 @@
         [(scale) (invalidate)]
         [else
          (define ev (es))
+         (define arrived (metrics-now))
          (unless (eventspace-shutdown? ev)
-           (queue-event ev (lambda () (dispatch-host-event e))))]))
+           (queue-event ev (if arrived
+                               (lambda ()
+                                 (define id (metrics-input! (hevent-kind e) arrived))
+                                 (dispatch-host-event e)
+                                 (metrics-input-dispatched! id))
+                               (lambda () (dispatch-host-event e)))))]))
 
     (define/public (dispatch-host-event e)
       (when trace? (eprintf "skia: ~s\n" e))
