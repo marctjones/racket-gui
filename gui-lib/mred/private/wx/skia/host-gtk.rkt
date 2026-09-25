@@ -95,6 +95,11 @@
 (define-gtk gtk_widget_get_allocated_height (_fun _GtkWidget -> _int))
 (define-gtk gtk_widget_queue_draw_area (_fun _GtkWidget _int _int _int _int -> _void))
 (define-gtk gtk_widget_queue_draw (_fun _GtkWidget -> _void))
+(define-gtk gtk_widget_set_opacity (_fun _GtkWidget _double -> _void))
+(define-gtk gtk_settings_get_default (_fun -> _pointer))
+(define-gobj g_object_get_bool (_fun #:varargs-after 2 _pointer _string (v : (_ptr o _int)) (_pointer = #f)
+                                     -> _void -> (not (zero? v)))
+  #:c-id g_object_get)
 (define-gtk gtk_main_do_event (_fun _pointer -> _void))
 (define-gtk gtk_drag_dest_set (_fun _GtkWidget _int (_pointer = #f) (_int = 0) _int -> _void))
 (define-gtk gtk_drag_dest_add_uri_targets (_fun _GtkWidget -> _void))
@@ -394,6 +399,8 @@
 
     (define/public (notify kind)
       (handler (hev kind 0 0)))
+    ;; input events (dropped while the window fades out)
+    (define/private (input e) (unless ignore-input? (handler e)))
 
     ;; ---------------- tests
     (define frame #f)         ; the last presented bitmap
@@ -453,6 +460,18 @@
          (define-values (gx gy) (atomically (gtk_window_get_position win)))
          (values (->pt gx) (->pt gy))]
         [else (values pos-x pos-y)]))
+
+    ;; the frame is a CPU bitmap made by the surface (no GPU window surfaces on Linux yet)
+    (define/public (make-frame-bitmap pw ph s) #f)
+
+    ;; opacity (dialog fades; honored where the compositor supports toplevel opacity, i.e.
+    ;; X11 with a compositing manager, not Wayland) and input ignored while fading out
+    (define alpha 1.0)
+    (define/public (set-alpha a) (set! alpha a) (atomically (gtk_widget_set_opacity win a)))
+    (define/public (get-alpha) alpha)
+    (define ignore-input? #f)
+    (define/public (set-ignore-input on?) (set! ignore-input? (and on? #t)))
+    (define/public (ignores-input?) ignore-input?)
 
     (define/public (get-backing-scale)
       (* ui-scale (atomically (gtk_widget_get_scale_factor area))))
@@ -628,7 +647,7 @@
       ;; GDK_2BUTTON_PRESS / 3BUTTON_PRESS follow the ordinary presses: skipped (as wx/gtk)
       (when (and b (or (not press?) (= type GDK_BUTTON_PRESS)))
         (define state (GdkEventButton-state e))
-        (handler (hev (if press? 'mouse-down 'mouse-up)
+        (input (hev (if press? 'mouse-down 'mouse-up)
                       (->pt (GdkEventButton-x e)) (->pt (GdkEventButton-y e))
                       #:button b
                       #:buttons (let ([l (remq b (buttons-of state))]) (if press? (cons b l) l))
@@ -636,12 +655,12 @@
                       #:time (GdkEventButton-time e)))))
     (define/public (on-motion e)
       (define state (GdkEventMotion-state e))
-      (handler (hev 'mouse-move (->pt (GdkEventMotion-x e)) (->pt (GdkEventMotion-y e))
+      (input (hev 'mouse-move (->pt (GdkEventMotion-x e)) (->pt (GdkEventMotion-y e))
                     #:buttons (buttons-of state) #:mods (mods-of state)
                     #:time (GdkEventMotion-time e))))
     (define/public (on-leave e)
       (when (= (GdkEventCrossing-mode e) GDK_CROSSING_NORMAL)
-        (handler (hev 'mouse-leave (->pt (GdkEventCrossing-x e)) (->pt (GdkEventCrossing-y e))
+        (input (hev 'mouse-leave (->pt (GdkEventCrossing-x e)) (->pt (GdkEventCrossing-y e))
                       #:mods (mods-of (GdkEventCrossing-state e))
                       #:time (GdkEventCrossing-time e)))))
     (define/public (on-scroll ep)
@@ -658,7 +677,7 @@
                   (values (- sx) (- sy)))]))
       (unless (and (zero? dx) (zero? dy))
         (define state (GdkEventScroll-state e))
-        (handler (hev 'wheel (->pt (GdkEventScroll-x e)) (->pt (GdkEventScroll-y e))
+        (input (hev 'wheel (->pt (GdkEventScroll-x e)) (->pt (GdkEventScroll-y e))
                       #:buttons (buttons-of state) #:mods (mods-of state)
                       #:dx dx #:dy dy #:time (GdkEventScroll-time e)))))
 
@@ -683,7 +702,7 @@
       (when k
         (define-values (s ag sag cl) (get-alts e))
         (define other (and s (let ([c (keyval->code s)]) (and (not (equal? c k)) c))))
-        (handler (hev (if press? 'key-down 'key-up) #f #f
+        (input (hev (if press? 'key-down 'key-up) #f #f
                       #:mods (mods-of (GdkEventKey-state e))
                       #:key k #:other other
                       #:time (GdkEventKey-time e)))))
@@ -697,7 +716,7 @@
               (= (GdkEventKey-type e) GDK_KEY_PRESS))
          (key-event e #t (string-ref s 0))]
         [(positive? (string-length s))
-         (handler (hev 'text #f #f #:text s #:time (if e (GdkEventKey-time e) (current-milliseconds))))]
+         (input (hev 'text #f #f #:text s #:time (if e (GdkEventKey-time e) (current-milliseconds))))]
         [else (void)]))
     (define/public (on-preedit-changed)
       (define-values (sp attrs pos) (gtk_im_context_get_preedit_string im))
@@ -708,7 +727,7 @@
         (set-marked s pos)))
     (define/private (set-marked s pos)
       (set! marked? (positive? (string-length s)))
-      (handler (hevent 'marked pos 0 #f null null #f #f s 0 0 0 (current-milliseconds))))
+      (input (hevent 'marked pos 0 #f null null #f #f s 0 0 0 (current-milliseconds))))
     (define/public (get-marked?) marked?)
 
     (define/public (on-drop x y data)
@@ -717,7 +736,7 @@
         (define b (make-bytes n))
         (memcpy b (gtk_selection_data_get_data data) n)
         (for ([p (in-list (uri-list->paths b))])
-          (handler (hev 'drop-file (->pt x) (->pt y) #:text (path->string p))))))
+          (input (hev 'drop-file (->pt x) (->pt y) #:text (path->string p))))))
 
     ;; ---------------- input injection (tests): through GTK's own event dispatch
     ;; An hevent for mouse, wheel, key and close is turned into the GdkEvent a compositor
@@ -946,6 +965,9 @@
     (define/public (dark-mode?)
       (or (equal? (getenv "PLT_SKIA_DARK") "1")
           (let ([t (getenv "GTK_THEME")]) (and t (regexp-match? #rx"(?i:dark)" t)))))
+    ;; GTK's "enable animations" setting (off in GNOME's Reduce Animation / accessibility)
+    (define/public (reduce-motion?)
+      (not (atomically (g_object_get_bool (gtk_settings_get_default) "gtk-enable-animations"))))
     (define/public (single-surface?) #f)
     (define keyboard? #f)
     (define/public (show-keyboard on?) (set! keyboard? (and on? #t)))
