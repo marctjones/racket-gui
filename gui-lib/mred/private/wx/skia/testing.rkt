@@ -99,9 +99,10 @@
     (send w inject (ev 'key-up #f #f #:key key #:mods mods)))
   (pump-events))
 
-;; type a string, one key event per character
+;; type a string, one key event per character (a newline is the Return key)
 (define (skia-type w str)
-  (for ([c (in-string str)])
+  (for ([c0 (in-string str)])
+    (define c (if (eqv? c0 #\newline) #\return c0))
     (send w inject (ev 'key-down #f #f #:key c))
     (send w inject (ev 'key-up #f #f #:key c)))
   (pump-events))

@@ -95,10 +95,12 @@
         (set! is-responder? (and on? #t))
         (send parent is-responder wx on?)))
 
+    ;; as with Cocoa, a window can take the focus before its frame is shown,
+    ;; as long as it is part of the frame (not hidden)
     (define/public (set-focus)
       (when (and (can-accept-focus?)
                  (is-enabled-to-root?)
-                 (is-shown-to-root?))
+                 (send view is-visible?))
         (send (get-wx-window) set-focus-wx this)))
 
     (define/public (on-set-focus) (void))

@@ -51,7 +51,9 @@
       (values (+ ARROW ts) tl))
 
     (define/private (draw dc w h)
-      (fill-rect dc 0 0 w h (T 'scroll-track))
+      ;; Fluent style: the track only shows when there is something to scroll
+      (when (and enabled? (positive? range))
+        (fill-rect dc 0 0 w h (T 'scroll-track)))
       (when (and enabled? (positive? range))
         (define-values (ts tl) (thumb))
         (define t (if (or hover? drag) 6 4))

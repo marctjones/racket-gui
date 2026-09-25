@@ -47,26 +47,57 @@
     ;; ------------------------------------------------------------
     ;; rendering
 
+    ;; Rendering happens in a Racket thread of its own, not in the eventspace's
+    ;; handler thread: programs that animate by drawing and sleeping in a
+    ;; callback (e.g. the cards library) still see their frames on screen,
+    ;; as they do with the native platforms, where the OS pulls the pixels.
+    ;; While a canvas is in the middle of drawing into its backing store
+    ;; (between the backing dc's suspend-flush and resume-flush), a render
+    ;; waits for it, up to BUSY-WAIT-MSEC.
     (define bm #f)
     (define bm-dc #f)
-    (define render-queued? #f)
     (define dirty? #t)
     (define render-count 0)
+    (define render-pending? #f)
+    (define render-sema (make-semaphore 0))
+    (define render-lock (make-semaphore 1))
+    (define busy 0)
 
     (define/public (invalidate)
       ;; any thread, maybe atomic
       (set! dirty? #t)
-      (unless render-queued?
-        (set! render-queued? #t)
-        (define e (es))
-        (unless (eventspace-shutdown? e)
-          (queue-refresh-event e (lambda () (render-now))))))
+      (unless render-pending?
+        (set! render-pending? #t)
+        (semaphore-post render-sema)))
+
+    (define/public (begin-busy) (set! busy (add1 busy)))
+    (define/public (end-busy) (set! busy (max 0 (sub1 busy))))
+
+    (define render-thread
+      (thread
+       (lambda ()
+         (let loop ()
+           (semaphore-wait render-sema)
+           (let wait ([start (current-inexact-milliseconds)])
+             (when (and (positive? busy)
+                        ((- (current-inexact-milliseconds) start) . < . BUSY-WAIT-MSEC))
+               (sleep 0.002)
+               (wait start)))
+           (set! render-pending? #f)
+           (with-handlers ([exn:fail? (lambda (e)
+                                        ((error-display-handler)
+                                         (format "error while rendering a window: ~a" (exn-message e))
+                                         e))])
+             (render-now))
+           (loop)))))
 
     (define/public (get-render-count) render-count)
     (define/public (get-bitmap) bm)
 
     (define/public (render-now)
-      (set! render-queued? #f)
+      (call-with-semaphore render-lock (lambda () (do-render))))
+
+    (define/private (do-render)
       (when (and dirty? (send host-win is-shown?))
         (set! dirty? #f)
         (define-values (w h) (send host-win get-client-size))
@@ -318,6 +349,7 @@
 
 (define (->long v) (inexact->exact (floor v)))
 (define trace? (and (getenv "PLT_SKIA_TRACE") #t))
+(define BUSY-WAIT-MSEC 100)
 
 ;; A control whose drawing fails must not take the window down with it:
 ;; report the error (once per view) and keep rendering the others.

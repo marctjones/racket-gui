@@ -44,6 +44,6 @@
       (send canvas flush))
 
     (define/override (request-delay)
-      (send canvas request-canvas-flush-delay))
+      (send canvas begin-backing-draw))
     (define/override (cancel-delay req)
-      (send canvas cancel-canvas-flush-delay req))))
+      (send canvas end-backing-draw req))))

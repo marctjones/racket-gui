@@ -19,18 +19,31 @@
          region-changed?)
 
 ;; a window's client point of `area` (relative to its top-left) in window coords
-;; Instantiates the module at `path` in a fresh eventspace (so that its
-;; callbacks, including modal dialogs, run in that eventspace's thread while
-;; the test keeps driving the windows) and returns the eventspace.
-(define (run-program path)
-  (define es (make-eventspace))
+;; Instantiates the module at `path` (or calls a thunk) in a fresh eventspace,
+;; so that its callbacks, including modal dialogs and programs that run their
+;; own event loop (e.g. a game unit that yields until its frame closes), run in
+;; that eventspace's thread while the test keeps driving the windows. Returns
+;; the eventspace once the program finished loading or shows a window.
+(define (run-program path-or-thunk #:timeout [timeout 60])
+  ;; a program that calls `exit` (some games do when their frame closes)
+  ;; must not end the test run
+  (define es (parameterize ([exit-handler (lambda (v) (void))])
+               (make-eventspace)))
   (define done (make-semaphore))
+  (define before (skia-windows))
   (parameterize ([current-eventspace es])
     (queue-callback (lambda ()
                       (parameterize ([current-command-line-arguments (vector)])
-                        (dynamic-require path #f))
+                        (if (procedure? path-or-thunk)
+                            (path-or-thunk)
+                            (dynamic-require path-or-thunk #f)))
                       (semaphore-post done))))
-  (sync/timeout 30 done)
+  (define deadline (+ (current-inexact-milliseconds) (* 1000 timeout)))
+  (let loop ()
+    (unless (or (sync/timeout 0.05 done)
+                (for/or ([w (in-list (skia-windows))]) (not (memq w before)))
+                ((current-inexact-milliseconds) . > . deadline))
+      (loop)))
   (pump-events)
   es)
 

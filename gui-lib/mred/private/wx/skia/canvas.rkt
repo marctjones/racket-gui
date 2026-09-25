@@ -128,6 +128,13 @@
      ;; The `queue-paint' and `paint-children' methods
      ;; are defined by `canvas-mixin' from ../common/canvas-mixin
      (define/public (queue-paint) (void))
+     ;; the backing dc brackets drawing with these, so that the surface does
+     ;; not show a half-drawn canvas (see surface.rkt)
+     (define/public (begin-backing-draw)
+       (define s (send (get-wx-window) get-surface))
+       (and s (begin (send s begin-busy) s)))
+     (define/public (end-backing-draw s)
+       (when s (send s end-busy)))
      (define/public (request-canvas-flush-delay) #f)
      (define/public (cancel-canvas-flush-delay req) (void))
      (define/public (queue-canvas-refresh-event thunk)
