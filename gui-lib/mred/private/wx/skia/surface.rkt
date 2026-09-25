@@ -18,6 +18,7 @@
          "metrics.rkt"
          "../common/event.rkt"
          "../common/queue.rkt"
+         "../common/freeze.rkt"
          (only-in "../common/local.rkt" get-driver))
 
 (provide (protect-out surface%
@@ -41,7 +42,8 @@
       (send the-host make-window
             (lambda (e) (host-event e))
             #:title title #:x x #:y y #:w w #:h h
-            #:dialog? dialog? #:style style))
+            #:dialog? dialog? #:style style
+            #:eventspace (lambda () (es))))
 
     (define/public (get-host-window) host-win)
     (when (object-method-arity-includes? host-win 'set-owner! 1)
@@ -198,6 +200,7 @@
         [(#f) (void)]
         [(expose) (invalidate)]
         [(scale) (invalidate)]
+        [(live-resize) (live-resize)]
         [(mouse-move)
          ;; motion compression: while a move is waiting to be dispatched, a newer move with the
          ;; same buttons and modifiers replaces it (only the latest position matters), so a
@@ -235,6 +238,18 @@
                               (dispatch-host-event (get-e))
                               (metrics-input-dispatched! id))
                             (lambda () (dispatch-host-event (get-e)))))))
+
+;; During a live resize (macOS: AppKit's resize loop, in atomic mode in the eventspace's
+    ;; thread at a retry point) the window's queued work, i.e. the resize just queued and
+    ;; the layout and repaints it causes, is run now and the result presented, so the
+    ;; content follows the resize. Gives up (and catches up later) if it would block.
+    (define/private (live-resize)
+      (constrained-reply (es)
+                         (lambda ()
+                           (let loop () (when (yield/no-sync) (loop)))
+                           (set! deferred? #f)
+                           (render-now))
+                         (void)))
 
     (define/public (dispatch-host-event e)
       (when trace? (eprintf "skia: ~s\n" e))

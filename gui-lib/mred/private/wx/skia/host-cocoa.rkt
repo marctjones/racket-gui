@@ -19,6 +19,7 @@
          "../cocoa/const.rkt"
          "../cocoa/keycode.rkt"
          "../common/queue.rkt"
+         "../common/freeze.rkt"
          "../common/handlers.rkt"
          "../../lock.rkt")
 
@@ -189,9 +190,30 @@
         (and evt
              (begin
                (when dequeue?
-                 (tellv app sendEvent: evt))
+                 (define es (and (= NSLeftMouseDown (tell #:type _NSUInteger evt type))
+                                 (window-eventspace (tell evt window))))
+                 (cond
+                   [es
+                    ;; A press may start AppKit's live-resize (or window-drag) loop inside
+                    ;; `sendEvent:`. As in cocoa/queue.rkt, it is sent from the window's
+                    ;; eventspace thread at a retry point, so that windowDidResize: can run
+                    ;; that eventspace's work there with `constrained-reply`.
+                    (retain evt)
+                    (queue-event es (lambda ()
+                                      (call-as-nonatomic-retry-point
+                                       (lambda ()
+                                         (with-autorelease
+                                           (tellv app sendEvent: evt)
+                                           (release evt))))))]
+                   [else (tellv app sendEvent: evt)]))
                #t)))
       (tellv pool release))))
+
+(define (window-eventspace w)
+  (and w
+       (let ([owner (and (tell #:type _BOOL w isKindOfClass: (tell RacketSkiaWindow class))
+                         (get-ivar w owner))])
+         (and owner (send owner get-eventspace-or-false)))))
 
 (define (dispatch-all-ready)
   (when (check-one-event #f #t)
@@ -480,7 +502,12 @@
       #f]
   [-a _void (windowDidResize: [_id n])
       (define win (get-ivar self owner))
-      (when win (send win notify 'resize))]
+      (when win
+        (send win notify 'resize)
+        ;; AppKit's live-resize loop runs inside the `sendEvent:` of the mouse-down, where
+        ;; Racket threads do not run: lay out and render right here (see `live-resize`)
+        (when (tell #:type _BOOL self inLiveResize)
+          (send win notify 'live-resize)))]
   [-a _void (windowDidMove: [_id n])
       (define win (get-ivar self owner))
       (when win (send win notify 'move))]
@@ -507,10 +534,14 @@
   (class* object% (host-window<%>)
     (init-field handler
                 [title ""] [x #f] [y #f] [w 100] [h 100]
-                [dialog? #f] [style null])
+                [dialog? #f] [style null]
+                [get-eventspace #f])   ; -> the eventspace of the window's frame, or #f
     (super-new)
 
     (define/public (get-handler) handler)
+    (define/public (get-eventspace-or-false)
+      (define es (and get-eventspace (get-eventspace)))
+      (and es (not (eventspace-shutdown? es)) es))
 
     (define no-caption? (memq 'no-caption style))
     (define resizable? (not (memq 'no-resize-border style)))
@@ -749,9 +780,10 @@
                                 #:x [x #f] #:y [y #f] #:w [w 100] #:h [h 100]
                                 #:dialog? [dialog? #f]
                                 #:parent [parent #f]
-                                #:style [style null])
+                                #:style [style null]
+                                #:eventspace [get-es #f])
       (new cocoa-window% [handler handler] [title title] [x x] [y y] [w w] [h h]
-           [dialog? dialog?] [style style]))
+           [dialog? dialog?] [style style] [get-eventspace get-es]))
 
     (define/public (screen-size all?)
       (define s (tell NSScreen mainScreen))

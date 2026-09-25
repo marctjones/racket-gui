@@ -132,7 +132,12 @@ there is one (no conversion, BGRA premultiplied), otherwise through
 `host-cocoa.rkt` integrates with the scheduler exactly like `cocoa/queue.rkt`
 (pipe + CFSocket run-loop source, `unsafe-set-sleep-in-thread!`,
 `nextEventMatchingMask:` from Racket's event loop; `sendEvent:` runs in atomic
-mode and the view only queues work). Each window is an NSWindow whose content
+mode and the view only queues work). A left press on one of its windows is
+sent from that window's eventspace thread at a retry point (as cocoa/queue.rkt
+does), because AppKit may run its live-resize loop inside it; on each
+`windowDidResize:` of a live resize the surface runs the eventspace's queued
+work (resize, layout, repaints) with `constrained-reply` and presents, so the
+content follows the resize. Each window is an NSWindow whose content
 view is a flipped, layer-backed NSView; `present` makes a CGImage from the frame
 and sets it as the layer's contents. A small application menu (Hide, Quit)
 is installed; the program's menus are in its windows.
@@ -166,6 +171,7 @@ own event loops can be driven.
 | metrics-test | `PLT_SKIA_METRICS`: input, frame, memory, first-frame records and the summarizer |
 | halfdraw-test | no frame in the middle of a callback (view-tree changes, direct canvas drawing), but frames for callbacks that sleep to animate or compute for long |
 | live-cocoa-test | macOS, `PLT_SKIA_LIVE=1` only: real NSEvents to a visible window (click, typing) |
+| live-resize-test | macOS, `PLT_SKIA_LIVE=1` only: a resize in atomic mode at a retry point (as in AppKit's live-resize loop) lays out, repaints and presents before returning |
 | metrics-harness / metrics-scenarios / guibench | not tests: the performance comparison (see Performance) |
 
 ## Metrics (`PLT_SKIA_METRICS=<file>`)
@@ -300,7 +306,6 @@ during the later live runs, which the AppKit tests do not need).
   (`make-gl-bitmap` and `'gl` canvases raise `exn:fail:unsupported`).
 * Printing writes a PDF to the temporary directory (logged on `racket/gui`).
 * Image cursors show the arrow; only the standard cursor shapes are mapped.
-* Live window resizing on macOS shows the last frame until the resize ends.
 * Clipboard: text only across processes; other types (e.g. editor snips)
   stay in-process. No clipboard bitmaps on macOS yet.
 * Frames render in a Racket thread of their own (so that programs animating

@@ -119,7 +119,8 @@
                                 #:x [x #f] #:y [y #f] #:w [w 100] #:h [h 100]
                                 #:dialog? [dialog? #f]
                                 #:parent [parent #f]
-                                #:style [style null])
+                                #:style [style null]
+                                #:eventspace [get-es #f])
       (new headless-window% [handler handler] [host this]
            [title (or title "")] [x (or x 0)] [y (or y 0)] [w w] [h h]
            [dialog? dialog?]))

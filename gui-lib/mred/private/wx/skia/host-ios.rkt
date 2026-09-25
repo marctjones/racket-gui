@@ -383,7 +383,8 @@
                                 #:x [x #f] #:y [y #f] #:w [w 100] #:h [h 100]
                                 #:dialog? [dialog? #f]
                                 #:parent [parent #f]
-                                #:style [style null])
+                                #:style [style null]
+                                #:eventspace [get-es #f])
       (new ios-window% [handler handler] [host this] [title (or title "")] [dialog? dialog?] [w w] [h h]))
 
     (define/public (screen-size all?) (values screen-w screen-h))
