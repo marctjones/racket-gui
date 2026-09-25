@@ -2,7 +2,8 @@
 ;; Scripted input and pixel probes for the skia platform, for tests.
 ;; Works with the headless host (PLT_SKIA_HOST=headless): events are injected
 ;; exactly where a real host would deliver them, and the frame a window last
-;; presented is available as a bitmap.
+;; presented is available as a bitmap. The GTK host (PLT_SKIA_HOST=gtk) has the same
+;; hooks; it turns injected input into GdkEvents dispatched by GTK.
 ;;
 ;; The environment must select the platform before racket/gui is instantiated:
 ;;   PLT_GUI_BACKEND=skia PLT_SKIA_HOST=headless racket test.rkt
@@ -37,8 +38,8 @@
 (define (skia-host-kind) host-kind)
 
 (define (check-headless who)
-  (unless (eq? host-kind 'headless)
-    (error who "needs the headless host (PLT_SKIA_HOST=headless); current host: ~a" host-kind)))
+  (unless (memq host-kind '(headless gtk))
+    (error who "needs the headless or GTK host (PLT_SKIA_HOST=headless|gtk); current host: ~a" host-kind)))
 
 ;; shown windows, front-most first
 (define (skia-windows)
