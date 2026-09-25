@@ -107,6 +107,8 @@
     (define/public (on-kill-focus) (void))
 
     (define/public (can-accept-focus?) #f)
+    ;; touch hosts show their on-screen keyboard while such a window has the focus
+    (define/public (wants-soft-keyboard?) #f)
     (define/public (gets-focus?) (can-accept-focus?))
     (define/public (can-be-responder?) (is-enabled-to-root?))
 

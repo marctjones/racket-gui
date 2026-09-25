@@ -456,6 +456,9 @@
 
      (define/override (can-accept-focus?)
        wants-focus?)
+     ;; canvases take text (editor canvases, text fields, custom canvases)
+     (define/override (wants-soft-keyboard?)
+       (and wants-focus? (not is-combo?)))
      (define/override (can-be-responder?)
        (and wants-focus? (is-enabled-to-root?)))
 

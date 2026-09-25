@@ -276,7 +276,8 @@
         (when wx
           (send wx focus-is-on #t)
           (when active?
-            (queue-window-event wx (lambda () (send wx on-set-focus))))))
+            (queue-window-event wx (lambda () (send wx on-set-focus)))))
+        (when active? (update-soft-keyboard)))
       (unless (send host-win is-active?)
         (when (send host-win is-shown?)
           (send host-win activate))))
@@ -309,9 +310,13 @@
            (or even-if-not-active? active?)
            focus-wx))
 
+    (define/private (update-soft-keyboard)
+      (send the-host show-keyboard (and focus-wx (send focus-wx wants-soft-keyboard?) #t)))
+
     (define/public (on-host-activate on?)
       (unless (eq? on? active?)
         (set! active? on?)
+        (when on? (update-soft-keyboard))
         (notify-responder on?)
         (install-wait-cursor)
         (on-activate on?)

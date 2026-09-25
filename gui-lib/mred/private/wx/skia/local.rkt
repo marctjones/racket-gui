@@ -25,4 +25,5 @@
   draw-control redraw is-hover? is-pressed? set-hover! set-pressed! inside-control?
   show-focus? get-control-font set-control-font
   get-children
-  begin-busy end-busy begin-backing-draw end-backing-draw)
+  begin-busy end-busy begin-backing-draw end-backing-draw
+  wants-soft-keyboard?)
