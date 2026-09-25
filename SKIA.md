@@ -193,11 +193,23 @@ during the later live runs, which the AppKit tests do not need).
 * No native menu bar on macOS: menus are in the window; the application menu
   only has Hide and Quit.
 * No tooltips, no accessibility tree yet (PLAN.md Track A).
+* View-tree changes are not locked against the render thread: a rapid
+  `set-size`/`show` may be seen half-applied for one frame (the next render
+  corrects it).
+* The render thread waits for canvases only between the backing dc's
+  `suspend-flush` and `resume-flush`; a program drawing directly on a canvas's
+  dc outside `on-paint` may be presented mid-drawing.
 
 ## Upstream files touched
 
 * `gui-lib/mred/private/wx/platform.rkt`: platform selection (a second runtime
   module path for `wx/skia/platform.rkt` and `use-skia-platform?`).
+
+The other `(system-type)` cases in `mred/private/*.rkt` and `wxme/` were
+checked: they select OS conventions (shortcut prefixes, margins, key bindings,
+the Mac list-box wheel), not a backend, so they are unchanged and the skia
+platform follows the conventions of the OS it runs on. `graphical-system-type`
+returns `'skia`.
 
 Everything else is new: `gui-lib/mred/private/wx/skia/`,
 `gui-test/tests/racket/gui/skia/`, this file.
