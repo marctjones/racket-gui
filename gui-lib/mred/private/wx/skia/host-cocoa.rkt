@@ -457,7 +457,11 @@
                 (hevent kind x y button (buttons-now)
                         (mods-of (tell #:type _NSUInteger evt modifierFlags))
                         #f #f #f 0 0
-                        (tell #:type _NSInteger evt clickCount)
+                        ;; clickCount is defined only for button presses and releases: AppKit raises
+                        ;; for other events (tracking-area enter/exit reach this path too)
+                        (if (memq kind '(mouse-down mouse-up))
+                            (tell #:type _NSInteger evt clickCount)
+                            0)
                         (evt-time evt)))
   (define win (get-ivar view owner))
   (when win (send win apply-cursor)))
