@@ -29,6 +29,7 @@
                       draw-label
                       label-size
                       strip-mnemonic
+                      call-with-clip
                       mix))
 
 (define (rgb r g b) (make-object color% r g b 1.0))
@@ -133,6 +134,16 @@
     [else (values 0 0)]))
 
 ;; ------------------------------------------------------------ drawing
+
+;; Draw with the clipping region narrowed to a rectangle (intersected with the
+;; current clip, which the surface set to the view's visible area).
+(define (call-with-clip dc x y w h thunk)
+  (define old (send dc get-clipping-region))
+  (define r (make-object region% dc))
+  (send r set-rectangle x y (max 0 w) (max 0 h))
+  (when old (send r intersect old))
+  (send dc set-clipping-region r)
+  (dynamic-wind void thunk (lambda () (send dc set-clipping-region old))))
 
 (define transparent-pen (make-pen #:style 'transparent))
 (define transparent-brush (make-brush #:style 'transparent))

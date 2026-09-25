@@ -30,15 +30,15 @@
      (send dc draw-ellipse (+ x (* 4 s)) (+ y (* 4 s)) (* 56 s) (* 56 s))
      (send dc set-brush (make-brush #:color "white"))
      (send dc draw-rounded-rectangle (+ x (* 16 s)) (+ y (* 28 s)) (* 32 s) (* 8 s) (* 2 s))]
-    [else ; app
+    [else ; app: a neutral "λ" tile
      (send dc set-pen (make-pen #:style 'transparent))
      (send dc set-brush (make-brush #:color (make-color #x3C #x5C #xA8)))
      (send dc draw-rounded-rectangle (+ x (* 6 s)) (+ y (* 6 s)) (* 52 s) (* 52 s) (* 12 s))
-     (send dc set-brush (make-brush #:color (make-color #xB8 #x36 #x36)))
-     (send dc draw-ellipse (+ x (* 18 s)) (+ y (* 18 s)) (* 28 s) (* 28 s))
-     (send dc set-pen (make-pen #:color "white" #:width (* 3 s) #:cap 'round))
-     (send dc draw-line (+ x (* 26 s)) (+ y (* 26 s)) (+ x (* 38 s)) (+ y (* 38 s)))
-     (send dc draw-line (+ x (* 38 s)) (+ y (* 26 s)) (+ x (* 26 s)) (+ y (* 38 s)))]))
+     (define f (make-font #:size (* 34 s) #:weight 'bold #:size-in-pixels? #t))
+     (define-values (tw th td ta) (send dc get-text-extent "λ" f #t))
+     (send dc set-font f)
+     (send dc set-text-foreground (make-color 255 255 255))
+     (send dc draw-text "λ" (+ x (/ (- (* 64 s) tw) 2)) (+ y (/ (- (* 64 s) th) 2)) #t)]))
 
 (defclass message% item%
   (init parent label

@@ -60,15 +60,19 @@
         (and (< (current-inexact-milliseconds) deadline)
              (begin (sleep 0.01) (loop))))))
 
-;; Handle every queued event of the current eventspace (including repaints),
-;; until the queue stays empty. Must run in the eventspace's handler thread
-;; (e.g. the main thread for the main eventspace).
+;; Let every eventspace handle its queued events (including repaints) until
+;; nothing is left to do. In the current eventspace's handler thread, events
+;; are handled here by `yield`; programs running in other eventspaces (e.g.
+;; one whose callbacks block in a modal dialog) are waited for until all
+;; Racket threads are idle.
 (define (pump-events [rounds 3])
+  (define handler? (eq? (current-thread) (eventspace-handler-thread (current-eventspace))))
   (let loop ([idle 0])
     (cond
-      [(yield) (loop 0)]
+      [(and handler? (yield)) (loop 0)]
       [(< idle rounds)
-       (sync/timeout 0.005 (system-idle-evt))
+       (sync/timeout 0.2 (system-idle-evt))
+       (sleep 0.005)
        (loop (add1 idle))]
       [else (void)])))
 

@@ -16,7 +16,8 @@
          "view.rkt"
          "theme.rkt"
          "../common/event.rkt"
-         "../common/queue.rkt")
+         "../common/queue.rkt"
+         (only-in "../common/local.rkt" get-driver))
 
 (provide (protect-out surface%
                       render-view-tree))
@@ -318,6 +319,14 @@
 (define (->long v) (inexact->exact (floor v)))
 (define trace? (and (getenv "PLT_SKIA_TRACE") #t))
 
+;; A control whose drawing fails must not take the window down with it:
+;; report the error (once per view) and keep rendering the others.
+(define reported (make-weak-hasheq))
+(define (report-draw-error v e)
+  (unless (hash-ref reported v #f)
+    (hash-set! reported v #t)
+    ((error-display-handler) (format "error while drawing a control: ~a" (exn-message e)) e)))
+
 ;; Draw view `v` (whose superview origin is at ox, oy in root coordinates)
 ;; clipped to `clip` = (list l t r b) in root coordinates.
 (define (render-view-tree v dc ox oy clip)
@@ -340,6 +349,7 @@
               (- (car c) vx) (- (cadr c) vy)
               (- (caddr c) (car c)) (- (cadddr c) (cadr c)))
         (reset-dc! dc)
-        (send v draw dc))
+        (with-handlers ([exn:fail? (lambda (e) (report-draw-error v e))])
+          (send v draw dc)))
       (for ([sv (in-list (send v get-subviews))])
         (render-view-tree sv dc vx vy c)))))

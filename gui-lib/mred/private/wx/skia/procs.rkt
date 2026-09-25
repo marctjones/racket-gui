@@ -83,9 +83,11 @@
 (define (cancel-quit) (void))
 (define (check-for-break) #f)
 
-(define (display-origin xb yb all? num fail)
+;; `avoid-bars?` (get-display-left-top-inset's argument): the usable area's
+;; origin, below menu and task bars; otherwise the screen's origin
+(define (display-origin xb yb avoid-bars? num fail)
   (if (< num (send the-host screen-count))
-      (let-values ([(x y) (send the-host screen-origin all?)])
+      (let-values ([(x y) (send the-host screen-origin (not avoid-bars?))])
         (set-box! xb x)
         (set-box! yb y))
       (fail)))

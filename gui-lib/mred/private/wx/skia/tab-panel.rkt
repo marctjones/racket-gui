@@ -41,7 +41,7 @@
 
   ;; the tab row is part of the outer view; its input goes to this panel
   (define outer
-    (new view% [x (max 0 (or x 0))] [y (max 0 (or y 0))] [w (max 1 w)] [h (max 1 h)]
+    (new view% [x (max 0 (or x 0))] [y (max 0 (or y 0))] [w (max 3 w)] [h (max (+ TAB-H 3) h)]
          [draw-proc (lambda (dc w h) (draw-tabs dc w h))]))
   (define content (new view%))
   (send outer add-subview content)

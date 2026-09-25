@@ -51,8 +51,8 @@
   (define last-click #f) ; (cons row msec)
 
   (define-values (ctw cth ctd cta) (text-size "Xy" cell-font))
-  (define row-h (+ (ceiling cth) 8))
-  (define hdr-h (if headers? (+ (ceiling cth) 10) 0))
+  (define row-h (+ (inexact->exact (ceiling cth)) 8))
+  (define hdr-h (if headers? (+ (inexact->exact (ceiling cth)) 10) 0))
 
   (define outer (make-item-view x y (max w 100) (max h (+ hdr-h (* 3 row-h) 4))))
 
@@ -120,13 +120,13 @@
       (draw-line dc 1 (- hdr-h 0.5) (- w 1) (- hdr-h 0.5) (T 'ctrl-border))
       (for ([sp (in-list spans)])
         (define-values (c cx cw) (apply values sp))
-        (send dc set-clipping-rect cx 0 (max 0 (- cw 1)) hdr-h)
-        (draw-text-in dc (list-ref titles c) (+ cx 8) (/ (- hdr-h cth) 2) (T 'text2) hdr-font)
-        (send dc set-clipping-rect 0 0 w h)
+        (call-with-clip dc cx 0 (- cw 1) hdr-h
+                        (lambda ()
+                          (draw-text-in dc (list-ref titles c) (+ cx 8) (/ (- hdr-h cth) 2) (T 'text2) hdr-font)))
         (draw-line dc (+ cx cw -0.5) 4 (+ cx cw -0.5) (- hdr-h 4) (T 'ctrl-border))))
     (define vis (number-of-visible-items))
     (define cw (content-width))
-    (for ([r (in-range top (min count (+ top vis 1)))])
+    (for ([r (in-range top (min count (+ top vis)))])
       (define ry (+ hdr-h 1 (* (- r top) row-h)))
       (define sel? (hash-ref selected r #f))
       (when sel?
@@ -136,10 +136,11 @@
         (stroke-rrect dc 3 ry (- cw 4) row-h 4 (T 'focus)))
       (for ([sp (in-list spans)])
         (define-values (c cx cwidth) (apply values sp))
-        (send dc set-clipping-rect cx (max hdr-h ry) (max 0 (- cwidth 4)) row-h)
-        (draw-text-in dc (list-ref (list-ref itemss c) r) (+ cx 10) (+ ry (/ (- row-h cth) 2))
-                      (T (if en 'text 'text-dis)) cell-font)
-        (send dc set-clipping-rect 0 0 w h)))
+        (define top-y (max (+ hdr-h 1) ry))
+        (call-with-clip dc cx top-y (- cwidth 4) (- (min (+ ry row-h) (- h 1)) top-y)
+                        (lambda ()
+                          (draw-text-in dc (list-ref (list-ref itemss c) r) (+ cx 10) (+ ry (/ (- row-h cth) 2))
+                                        (T (if en 'text 'text-dis)) cell-font)))))
     (stroke-rrect dc 0 0 w h 4 (T (if (has-keyboard-focus?) 'accent 'ctrl-border))))
 
   ;; ------------------------------------------------------------

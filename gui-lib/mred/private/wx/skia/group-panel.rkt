@@ -22,7 +22,9 @@
   (define top (+ lh 6))
 
   (define outer
-    (new view% [x (max 0 (or x 0))] [y (max 0 (or y 0))] [w (max 1 w)] [h (max 1 h)]
+    ;; at least as large as the insets, so that mred measures them right
+    (new view% [x (max 0 (or x 0))] [y (max 0 (or y 0))]
+         [w (max (+ 1 (* 2 PAD)) w)] [h (max (+ 1 top (* 2 PAD)) h)]
          [draw-proc (lambda (dc w h)
                       (fill-rrect dc 0 top w (- h top) 6 (T 'card))
                       (stroke-rrect dc 0 top w (- h top) 6 (T 'card-border))
