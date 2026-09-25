@@ -318,6 +318,12 @@ during the later live runs, which the AppKit tests do not need).
   `on-drop-file` of the window under the drop point or the nearest parent that
   accepts dropped files (`accept-drop-files`). No native file/print dialogs, no OpenGL
   (`make-gl-bitmap` and `'gl` canvases raise `exn:fail:unsupported`).
+* OpenGL stays unsupported (`make-gl-bitmap` and `'gl` canvases raise
+  `exn:fail:unsupported`): a window is one Skia raster frame composed by Racket,
+  there is no per-canvas native surface for a GL context to draw into; Apple
+  deprecated OpenGL on macOS and iOS has only OpenGL ES (also deprecated), which
+  sgl's and the GL board games' desktop GL 1.x calls do not target. Supporting
+  it would mean GL canvases as separate native layers or a translation to Metal.
 * Printing writes a PDF to the temporary directory (logged on `racket/gui`).
 * Image cursors: macOS makes an NSCursor from the masked image; touch hosts
   have no cursor.

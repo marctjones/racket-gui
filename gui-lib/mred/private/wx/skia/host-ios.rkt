@@ -160,18 +160,16 @@
     (define/public (get-windows) windows)
     (define/public (get-present-count) present-count)
 
+    ;; called in atomic mode (a frame's direct-show), so it must not block: the window list
+    ;; is replaced in one step, and the screen is recomposited from a thread of its own
     (define/public (note-window win on?)
-      (call-with-semaphore
-       lock
-       (lambda ()
-         (set! windows (remq win windows))
-         (when on? (set! windows (cons win windows)))))
+      (set! windows (let ([l (remq win windows)]) (if on? (cons win l) l)))
       (cond
         [on? (activate-window win)]
         [else (send win set-active! #f)
               (when (eq? grab win) (set! grab #f))
               (when (pair? windows) (activate-window (car windows)))
-              (composite!)]))
+              (void (thread (lambda () (composite!))))]))
     (define/public (activate-window win)
       (for ([o (in-list windows)] #:unless (eq? o win)) (send o set-active! #f))
       (send win set-active! #t))
@@ -219,7 +217,8 @@
            screen-bm]))
       (set! last-frame bm)
       (set! present-count (add1 present-count))
-      (present-bitmap bm))
+      (present-bitmap bm)
+      (when (pair? shot-requests) (serve-shots! bm)))
 
     (define/private (present-bitmap bm)
       (define pw (inexact->exact (ceiling (* scale (send bm get-width)))))
@@ -263,12 +262,21 @@
               (app-gpu-disable))
             #f])]))
 
-    ;; screen dump (tests, the app runner's checks)
+    ;; screen dump (tests, the app runner's checks). The frame is written by the thread that
+    ;; presents it, right after presenting (never while a window's render thread is drawing
+    ;; into it): a request is left for the next present, and every window is re-exposed.
+    (define shot-requests null) ; (cons path semaphore) ...
     (define/public (save-screen path)
-      (call-with-semaphore
-       lock
-       (lambda ()
-         (and last-frame (send last-frame save-file path 'png)))))
+      (define done (make-semaphore))
+      (call-with-semaphore lock (lambda () (set! shot-requests (cons (cons path done) shot-requests))))
+      (for ([w (in-list windows)]) (send w notify 'expose))
+      (and (sync/timeout 5 done) #t))
+    (define/private (serve-shots! bm)
+      ;; with `lock` held, in the presenting thread
+      (for ([r (in-list shot-requests)])
+        (with-handlers ([exn:fail? void]) (send bm save-file (car r) 'png))
+        (semaphore-post (cdr r)))
+      (set! shot-requests null))
 
     ;; ------------------------------------------------------------
     ;; input
