@@ -36,6 +36,7 @@
 
 (define MTLPixelFormatBGRA8Unorm 80)
 (define trace? (and (getenv "PLT_SKIA_METAL_TRACE") #t))
+(define check? (equal? (getenv "PLT_SKIA_METAL_CHECK") "1"))
 
 (define device #f)
 (define queue #f)
@@ -70,7 +71,8 @@
     (retain layer)
     (tellv layer setDevice: device)
     (tellv layer setPixelFormat: #:type _NSUInteger MTLPixelFormatBGRA8Unorm)
-    (tellv layer setFramebufferOnly: #:type _BOOL #t)
+    ;; PLT_SKIA_METAL_CHECK=1 (tests): readable drawables, see `last-drawable-argb`
+    (tellv layer setFramebufferOnly: #:type _BOOL (not check?))
     (tellv layer setOpaque: #:type _BOOL #t)
     (tellv layer setMaximumDrawableCount: #:type _NSUInteger 3)
     ;; PLT_SKIA_METAL_VSYNC=1: present in step with the display (nextDrawable then blocks
@@ -104,6 +106,10 @@
       (/ 1000.0 (if (positive? fps) fps 60)))
 
     (define/public (get-context) ctx)
+    ;; with PLT_SKIA_METAL_CHECK=1: (list a r g b) at the center of the last drawable, read
+    ;; back from the drawable itself (what Core Animation shows), not from the frame
+    (define last-drawable-argb #f)
+    (define/public (get-last-drawable-argb) last-drawable-argb)
     (define/public (get-last-frame) last-frame)
     (define/public (get-last-timing) last-timing)
 
@@ -142,6 +148,7 @@
            (cond
              [(gpu-bitmap? bm) (draw-gpu-bitmap! canvas bm 0 0)]
              [else (draw-cpu-bitmap! canvas bm pw ph)])
+           (when check? (set! last-drawable-argb (read-surface-argb rt (quotient pw 2) (quotient ph 2))))
            (define t2 (current-inexact-monotonic-milliseconds))
            ;; with a transaction, the drawable must be scheduled before `present`
            (gpu-flush! ctx (or live-resize? gpu-sync?))

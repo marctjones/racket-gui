@@ -50,6 +50,8 @@
 (define app-gpu-disable (ffi "app_gpu_disable" (_fun -> _void) (lambda () (void))))
 (define app-gpu-paused (ffi "app_gpu_paused" (_fun -> _int) (lambda () 0)))
 (define app-gpu-context (ffi "app_gpu_context" (_fun -> _pointer) (lambda () #f)))
+;; PLT_SKIA_IOS_TRACE=1: log each composite (to the app's startup log)
+(define ios-trace? (and (getenv "PLT_SKIA_IOS_TRACE") #t))
 (define app-max-fps (ffi "app_max_fps" (_fun -> _int) (lambda () 60)))
 
 (define EV_DOWN 1) (define EV_MOVE 2) (define EV_UP 3) (define EV_CHAR 4)
@@ -241,6 +243,12 @@
 
     (define/private (do-composite!)
       (define shown (for/list ([w (in-list windows)] #:when (send w get-frame)) w))
+      (when ios-trace?
+        (app-stage (format "composite: abandoned ~a; ~a shown ~s gpu-frames ~s paused ~a"
+                           (and gpu-context (gpu-context-abandoned? gpu-context))
+                           (length shown) (map (lambda (w) (send w get-title)) shown)
+                           (map (lambda (w) (and gpu-context (gpu-bitmap? (send w get-frame)))) shown)
+                           (app-gpu-paused))))
       (cond
         [(and gpu? gpu-context (pair? shown)
               (for/and ([w (in-list shown)]) (gpu-bitmap? (send w get-frame))))

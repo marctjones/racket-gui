@@ -16,7 +16,7 @@
                (gpu-supported? make-metal-context make-gpu-bitmap gpu-bitmap? call-with-gpu-bitmap-clip
                                gpu-flush! gpu-context-abandoned? gpu-purge! gpu-cache-usage
                                gpu-readback-stats
-                               wrap-metal-texture render-target-canvas release-render-target
+                               wrap-metal-texture render-target-canvas release-render-target read-surface-argb
                                draw-gpu-bitmap! draw-raster-pixels! clear-canvas! fill-canvas-rect!)])
 
 (provide (protect-out gpu-requested?
@@ -24,7 +24,7 @@
                       gpu-supported? make-metal-context make-gpu-bitmap gpu-bitmap? call-with-gpu-bitmap-clip
                       gpu-flush! gpu-context-abandoned? gpu-purge! gpu-cache-usage
                       gpu-readback-stats
-                      wrap-metal-texture render-target-canvas release-render-target
+                      wrap-metal-texture render-target-canvas release-render-target read-surface-argb
                       draw-gpu-bitmap! draw-raster-pixels! clear-canvas! fill-canvas-rect!))
 
 ;; Allowed by the environment and possible with this racket/draw?
