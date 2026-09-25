@@ -1,0 +1,171 @@
+# The skia GUI platform (`mred/private/wx/skia/`)
+
+This branch (`skia`) adds a fourth platform to gui-lib, next to `cocoa/`, `gtk/`
+and `win32/`. Everything inside a top-level window is drawn by Racket through
+racket/draw's `dc<%>` (Cairo today; Skia once racket/draw's Skia backend,
+`PLT_DRAW_BACKEND=skia`, is used), in the manner of Avalonia or Flutter. The OS
+only provides top-level windows, input, the clipboard and the event loop,
+through a small *host* interface. Unmodified `racket/gui` programs (the class
+layer in `mred/private/*.rkt`, the wxme editor, framework, applications) run on
+it.
+
+## Selecting it
+
+`mred/private/wx/platform.rkt` uses the skia platform when
+`(system-type 'os*)` is `'ios`, or when the environment variable
+`PLT_GUI_BACKEND=skia` is set when `racket/gui` is instantiated. Otherwise the
+native platform is used, unchanged.
+
+The host is chosen by `PLT_SKIA_HOST` (`cocoa`, `ios`, `headless`), else by OS:
+macOS uses `cocoa`, iOS `ios`, anything else `headless`.
+
+```sh
+# a visible window on macOS
+PLT_GUI_BACKEND=skia racket hello.rkt
+# no window at all (frames render to bitmaps; for tests)
+PLT_GUI_BACKEND=skia PLT_SKIA_HOST=headless racket hello.rkt
+```
+
+Other environment variables: `PLT_SKIA_TRACE=1` prints every host event as it is
+dispatched; `PLT_SKIA_CONTROL_FONT` overrides the control font face;
+`PLT_SKIA_HEADLESS_SIZE=WxH`, `PLT_SKIA_HEADLESS_SCALE` and `PLT_SKIA_DARK=1`
+configure the headless screen.
+
+## Design
+
+```
+racket/gui (mred/private/*.rkt, wxme)          unchanged
+  wx/platform.rkt  --(ios or PLT_GUI_BACKEND)-->  wx/skia/platform.rkt
+  wx/common/*  (queue, backing-dc, canvas-mixin, timer, clipboard, cursor, ...)  shared, unchanged
+  wx/skia/
+    window.rkt   wx window% (the protocol of cocoa/window.rkt), owning views
+    view.rkt     a rectangle tree: the stand-in for NSView / GtkWidget
+    surface.rkt  per top-level window: renders the view tree into one bitmap,
+                 presents it through the host, dispatches input (hover, mouse
+                 capture, popups; keyboard focus is in the frame)
+    frame.rkt dialog.rkt panel.rkt group-panel.rkt tab-panel.rkt canvas.rkt
+    dc.rkt (backing-dc% over a bitmap) item.rkt button.rkt check-box.rkt
+    radio-box.rkt choice.rkt list-box.rkt message.rkt slider.rkt gauge.rkt
+    menu.rkt (menu data + in-window menu bar and popup menus) popup.rkt
+    scrollbar.rkt theme.rkt (Fluent light/dark) clipboard.rkt cursor.rkt
+    printer-dc.rkt procs.rkt
+    host.rkt           the host interface (host<%>, host-window<%>, hevent)
+    the-host.rkt       picks the host
+    host-cocoa.rkt     macOS: NSApplication/NSWindow via ffi/unsafe/objc
+    host-ios.rkt       iOS: over the UIKit shim in racket-mobile/ios-app/RacketHost.m
+    host-headless.rkt  no OS; input is injected (testing.rkt)
+```
+
+* **Views instead of native widgets.** Each wx object creates one or more
+  `view%`s (outer frame, content/client view, scroll bars) exactly where the
+  Cocoa backend creates NSViews, so `window%`, `panel-mixin`, `canvas%` etc.
+  follow `cocoa/*.rkt` method for method. That file set is the reference for the
+  protocol the mred layer expects (sizes, `get-client-size`, `set-size`, `show`,
+  `enable`, focus, `on-event`/`on-char` dispatch through `pre-on-event` /
+  `pre-on-char`, `refresh`, `get-dc`, ...).
+* **One bitmap per top-level window.** A surface renders its whole view tree
+  (each view clipped to its bounds, drawn with a `bitmap-dc%`) when something
+  invalidated it, as a `'refresh` event in the window's eventspace, and hands
+  the bitmap to the host. Canvases keep using `common/backing-dc.rkt` and
+  `common/canvas-mixin.rkt`; their backing bitmap is composited into the frame
+  bitmap. Only whole-window redraws are done at the moment.
+* **Input.** Hosts call a per-window handler with `hevent`s (possibly in atomic
+  mode, e.g. from inside `sendEvent:`); the surface queues them into the
+  window's eventspace, where it hit-tests the views, tracks hover and mouse
+  capture, synthesizes `enter`/`leave`, and delivers `mouse-event%` /
+  `key-event%` through the same `definitely-wants-event?` /
+  `dispatch-on-event` / `dispatch-on-char` path as the Cocoa backend. The wheel
+  becomes `wheel-up`/`wheel-down` key events, as elsewhere. Controls implement
+  their own behaviour in `handle-mouse` / `handle-key`, after mred's
+  pre-handlers had their chance. Focus traversal (Tab, arrows, default
+  buttons, Escape in dialogs, menu shortcuts via keymaps) is mred's own.
+* **Per-window state only.** Focus, hover, capture, popups and the frame bitmap
+  belong to a frame/surface; the only process-wide objects are the host (like
+  NSApp) and the read-only theme.
+* **Menus** are data (`menu%`, `menu-item%`, `menu-bar%`) shown in-window: a
+  frame's menu bar is drawn at the top of the frame (its height is part of the
+  frame, not of the client area), and menus, popup menus and choice/combo lists
+  are overlays that take the window's input while open. `on-demand` runs when a
+  menu is opened.
+* **Dialogs.** Message boxes, `get-text-from-user`, color and font dialogs are
+  racket/gui's own implementations over `dialog%`; the file dialogs are
+  racket/gui's own `path-dialog%` (the `'common` style).
+* **Internal method names** are local member names (`local.rkt`) so they cannot
+  collide with methods that the mred layer or applications define on subclasses.
+
+### The host interface (host.rkt)
+
+`host<%>`: `start!`, `make-window`, `screen-size`, `screen-origin`,
+`screen-count`, `backing-scale`, clipboard text and bitmap, `bell`,
+`has-hover?`, `mouse-position`, `dark-mode?`, `single-surface?` (all windows
+share one screen, as on iOS), `show-keyboard`, `wake!`.
+
+`host-window<%>`: `show`, `set-title`, `set-client-size` / `get-client-size`,
+`set-position` / `get-position` (client top-left, screen points, y down),
+`get-backing-scale`, `present` (a racket/draw bitmap at the backing scale),
+`activate`, `set-min-size` / `set-max-size`, `set-cursor` (a symbol), minimize /
+maximize / fullscreen, `destroy`. Input flows the other way as `hevent`s
+(`mouse-down` `mouse-up` `mouse-move` `mouse-leave` `wheel` `key-down` `key-up`
+`text` `resize` `move` `close` `activate` `deactivate` `expose` `scale`).
+
+`present` reads the pixels of the bitmap: through the Cairo image surface when
+there is one (no conversion, BGRA premultiplied), otherwise through
+`get-argb-pixels`, so it works with both draw backends. A Linux host is one more
+`host-*.rkt` implementing these two interfaces, plus a line in `the-host.rkt`.
+
+### macOS host
+
+`host-cocoa.rkt` integrates with the scheduler exactly like `cocoa/queue.rkt`
+(pipe + CFSocket run-loop source, `unsafe-set-sleep-in-thread!`,
+`nextEventMatchingMask:` from Racket's event loop; `sendEvent:` runs in atomic
+mode and the view only queues work). Each window is an NSWindow whose content
+view is a flipped, layer-backed NSView; `present` makes a CGImage from the frame
+and sets it as the layer's contents. A small application menu (Hide, Quit)
+is installed; the program's menus are in its windows.
+
+## Tests
+
+`gui-test/tests/racket/gui/skia/` (run with `raco test`): the tests require
+`harness.rkt` first, which selects the skia platform and the headless host,
+then drive windows with `mred/private/wx/skia/testing.rkt`
+(`find-skia-window`, `skia-click`, `skia-key`, `skia-type`, `skia-wheel`,
+`skia-close`, `skia-resize`, `skia-snapshot`, `skia-pixel`, `pump-events`).
+`live-cocoa-test.rkt` posts real NSEvents to a visible window and runs only
+with `PLT_SKIA_LIVE=1`.
+
+## Limits (current)
+
+* Whole-window redraw on every change; no dirty rectangles, no GPU surface yet
+  (the frame is a raster bitmap copied into a CGImage).
+* IME: no marked text / composition yet (committed text arrives as `text`
+  events); dead keys produce no key event.
+* No drag-and-drop of files, no native file/print dialogs, no OpenGL
+  (`make-gl-bitmap` and `'gl` canvases raise `exn:fail:unsupported`).
+* Printing writes a PDF to the temporary directory (logged on `racket/gui`).
+* Image cursors show the arrow; only the standard cursor shapes are mapped.
+* Live window resizing on macOS shows the last frame until the resize ends.
+* Clipboard: text only across processes; other types (e.g. editor snips)
+  stay in-process.
+
+## Upstream files touched
+
+* `gui-lib/mred/private/wx/platform.rkt`: platform selection (a second runtime
+  module path for `wx/skia/platform.rkt` and `use-skia-platform?`).
+
+Everything else is new: `gui-lib/mred/private/wx/skia/`,
+`gui-test/tests/racket/gui/skia/`, this file.
+
+## Rebasing on upstream
+
+`upstream` is racket/gui (push disabled). To move to a new upstream commit or tag:
+
+```sh
+git fetch upstream
+git rebase upstream/master        # or a release tag
+```
+
+Conflicts can only arise in the files listed above. After rebasing, check that
+the platform protocol did not change: compare the methods defined in
+`wx/cocoa/*.rkt` (and the names in `wx/platform.rkt`'s `define-values`) with
+the skia implementation, then run `raco setup -D -l racket/gui mred` and
+`raco test gui-test/tests/racket/gui/skia`.
