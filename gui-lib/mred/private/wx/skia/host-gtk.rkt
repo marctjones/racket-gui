@@ -37,7 +37,9 @@
          (only-in "../gtk/queue.rkt" gtk-start-event-pump wayland?))
 
 (provide host%
-         gtk-window%)
+         gtk-window%
+         ;; for tests:
+         uri-list->paths)
 
 ;; ------------------------------------------------------------
 ;; libcairo itself, for the cairo_t that GTK's "draw" signal passes (under
@@ -467,10 +469,24 @@
     ;; opacity (dialog fades; honored where the compositor supports toplevel opacity, i.e.
     ;; X11 with a compositing manager, not Wayland) and input ignored while fading out
     (define alpha 1.0)
-    (define/public (set-alpha a) (set! alpha a) (atomically (gtk_widget_set_opacity win a)))
+    (define alpha-log null) ; newest first, for tests
+    (define/public (set-alpha a)
+      (set! alpha a)
+      (set! alpha-log (cons a alpha-log))
+      (atomically (gtk_widget_set_opacity win a)))
     (define/public (get-alpha) alpha)
+    (define/public (get-alpha-log) (reverse alpha-log))
+    (define/public (clear-alpha-log!) (set! alpha-log null))
     (define ignore-input? #f)
-    (define/public (set-ignore-input on?) (set! ignore-input? (and on? #t)))
+    ;; A dialog that starts fading out gives the keyboard back at once (as the headless
+    ;; host does): the next shown window is presented and takes the focus now rather than
+    ;; when the compositor sees this one unmapped at the end of the fade.
+    (define/public (set-ignore-input on?)
+      (set! ignore-input? (and on? #t))
+      (when (and on? active?)
+        (atomically
+         (synthesize-focus #f)
+         (send host activate-next this))))
     (define/public (ignores-input?) ignore-input?)
 
     (define/public (get-backing-scale)
@@ -840,6 +856,7 @@
     (hash-set h c kv)))
 (define (code->keyval c)
   (cond
+    [(exact-integer? c) c] ; a GDK keyval itself (tests: dead keys)
     [(hash-ref special-keyvals c #f)
      => (lambda (kv) kv)]
     [(eqv? c #\u7F) #xffff]
@@ -916,6 +933,10 @@
     (define/public (note-window win on?)
       (set! windows (let ([l (remq win windows)]) (if on? (cons win l) l))))
     (define/public (get-windows) windows)
+    (define/public (activate-next w)
+      (for/first ([o (in-list windows)] #:unless (eq? o w))
+        (send o activate)
+        (send o inject (hevent 'activate 0 0 #f null null #f #f #f 0 0 1 0))))
     ;; synthesized focus (tests): one window has it at a time
     (define/public (deactivate-others w)
       (for ([o (in-list windows)] #:unless (eq? o w))
