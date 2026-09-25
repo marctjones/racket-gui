@@ -177,16 +177,43 @@
         [(#f) (void)]
         [(expose) (invalidate)]
         [(scale) (invalidate)]
+        [(mouse-move)
+         ;; motion compression: while a move is waiting to be dispatched, a newer move with the
+         ;; same buttons and modifiers replaces it (only the latest position matters), so a
+         ;; slow handler never falls behind the pointer; any other event ends the run
+         (define p pending-move)
+         (cond
+           [(and p
+                 (equal? (hevent-buttons (unbox p)) (hevent-buttons e))
+                 (equal? (hevent-mods (unbox p)) (hevent-mods e)))
+            (set-box! p e)
+            (set! coalesced-moves (add1 coalesced-moves))]
+           [else
+            (define b (box e))
+            (set! pending-move b)
+            (queue-host-event (lambda ()
+                                (when (eq? pending-move b) (set! pending-move #f))
+                                (unbox b))
+                              'mouse-move)])]
         [else
-         (define ev (es))
-         (define arrived (metrics-now))
-         (unless (eventspace-shutdown? ev)
-           (queue-event ev (if arrived
-                               (lambda ()
-                                 (define id (metrics-input! (hevent-kind e) arrived))
-                                 (dispatch-host-event e)
-                                 (metrics-input-dispatched! id))
-                               (lambda () (dispatch-host-event e)))))]))
+         (set! pending-move #f)
+         (queue-host-event (lambda () e) kind)]))
+
+    (define pending-move #f)      ; box of the newest queued, not yet dispatched mouse-move
+    (define coalesced-moves 0)
+    (define/public (get-coalesced-move-count) coalesced-moves)
+
+    ;; get-e: returns the event when it is dispatched (a coalesced move may have been updated)
+    (define/private (queue-host-event get-e kind)
+      (define ev (es))
+      (define arrived (metrics-now))
+      (unless (eventspace-shutdown? ev)
+        (queue-event ev (if arrived
+                            (lambda ()
+                              (define id (metrics-input! kind arrived))
+                              (dispatch-host-event (get-e))
+                              (metrics-input-dispatched! id))
+                            (lambda () (dispatch-host-event (get-e)))))))
 
     (define/public (dispatch-host-event e)
       (when trace? (eprintf "skia: ~s\n" e))

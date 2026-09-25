@@ -107,3 +107,19 @@
 (check-true (skia-full-render-matches? w))
 
 (send f show #f)
+
+;; a resize paints a canvas once (at its new size), not also at its old size
+(let ()
+  (define n 0)
+  (define f2 (new frame% [label "Paints"] [width 300] [height 200]))
+  (new canvas% [parent f2] [paint-callback (lambda (c dc) (set! n (add1 n)))])
+  (send f2 show #t)
+  (define w2 (find-skia-window "Paints"))
+  (pump-events)
+  (set! n 0)
+  (for ([i 6]) (send f2 resize (+ 320 (* 10 i)) (+ 220 (* 5 i))) (pump-events))
+  (check-equal? n 6 "one paint per resize")
+  (set! n 0)
+  (for ([i 6]) (skia-resize w2 (+ 400 (* 10 i)) (+ 300 (* 5 i))))
+  (check-true (<= n 6) (format "one paint per host resize (~a for 6)" n))
+  (send f2 show #f))

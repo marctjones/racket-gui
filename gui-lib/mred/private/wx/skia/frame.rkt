@@ -150,10 +150,11 @@
             (if (negative? max-y) #f max-y)))
 
     ;; host notifications (eventspace thread)
+    ;; The mred layer's layout (after on-size) gives each control its new size, and a
+    ;; canvas whose size changes resets its backing store then (canvas.rkt set-size);
+    ;; resetting every canvas here as well painted each one once more at its old size.
     (define/public (on-host-resize)
       (layout-root)
-      (when saved-child
-        (send saved-child fix-dc))
       (queue-on-size))
     (define/public (on-host-move)
       (queue-on-size))

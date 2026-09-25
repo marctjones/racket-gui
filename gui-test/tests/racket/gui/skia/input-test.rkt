@@ -4,7 +4,8 @@
 (require "harness.rkt"
          racket/class
          racket/gui/base
-         (only-in racket/list take)
+         (only-in racket/list take last index-of)
+         (only-in mred/private/wx/skia/host hevent)
          rackunit)
 
 (define events null)
@@ -94,3 +95,35 @@
 ;; the frame's close box runs on-close / can-close?
 (skia-close w)
 (check-false (send f is-shown?))
+
+;; ------------------------------------------------------------ motion compression
+;; many moves queued while the program is busy are delivered as one (the latest); a press
+;; between moves keeps its place
+(let ()
+  (define moves null)
+  (define events null)
+  (define f (new frame% [label "Motion"] [width 300] [height 200]))
+  (define c (new (class canvas%
+                   (define/override (on-event e)
+                     (set! events (cons (send e get-event-type) events))
+                     (when (eq? (send e get-event-type) 'motion)
+                       (set! moves (cons (list (send e get-x) (send e get-y)) moves))))
+                   (super-new))
+                 [parent f]))
+  (send f show #t)
+  (define w (find-skia-window "Motion"))
+  (pump-events)
+  (set! moves null) (set! events null)
+  (define (mv x y) (send w inject (hevent 'mouse-move x y #f null null #f #f #f 0 0 0 (current-milliseconds))))
+  (for ([i 50]) (mv (+ 10 i) 20))                ; queued without dispatching
+  (send w inject (hevent 'mouse-down 70 20 'left '(left) null #f #f #f 0 0 1 (current-milliseconds)))
+  (for ([i 30]) (send w inject (hevent 'mouse-move (+ 70 i) 30 #f '(left) null #f #f #f 0 0 0 (current-milliseconds))))
+  (send w inject (hevent 'mouse-up 99 30 'left null null #f #f #f 0 0 1 (current-milliseconds)))
+  (pump-events)
+  (define ms (reverse moves))
+  (check-true (<= (length ms) 3) (format "80 queued moves were compressed (~a delivered)" (length ms)))
+  (check-equal? (car ms) '(59 20) "the first run of moves ends at its last position")
+  (check-equal? (last ms) '(99 30) "the drag's moves end at the last position")
+  (check-equal? (filter (lambda (t) (memq t '(left-down left-up))) (reverse events)) '(left-down left-up))
+  (check-true (< (index-of (reverse events) 'left-down) (index-of (reverse events) 'left-up)))
+  (send f show #f))
