@@ -1,0 +1,650 @@
+#lang racket/base
+;; macOS host: NSApplication + one NSWindow per top-level window, whose content
+;; view shows the frame bitmap as layer contents and forwards input. The event
+;; loop integration follows cocoa/queue.rkt: AppKit events are pulled from
+;; Racket's scheduler (nextEventMatchingMask:) and `sendEvent:` runs in atomic
+;; mode in a Racket thread; the view's handlers only translate the event and
+;; call the window's handler, which queues work into an eventspace.
+(require ffi/unsafe
+         ffi/unsafe/objc
+         ffi/unsafe/schedule
+         ffi/unsafe/atomic
+         racket/class
+         racket/draw
+         racket/draw/unsafe/cairo
+         (only-in racket/draw/private/local get-cairo-surface)
+         "host.rkt"
+         "../cocoa/utils.rkt"
+         "../cocoa/types.rkt"
+         "../cocoa/const.rkt"
+         "../cocoa/keycode.rkt"
+         "../common/queue.rkt"
+         "../common/handlers.rkt"
+         "../../lock.rkt")
+
+(provide host%)
+
+(import-class NSApplication NSWindow NSView NSEvent NSDate NSScreen NSCursor
+              NSPasteboard NSMenu NSMenuItem NSArray NSDictionary NSUserDefaults
+              NSThread NSProcessInfo NSColor NSAppearance NSImage NSBitmapImageRep
+              NSTrackingArea NSRunLoop NSAutoreleasePool)
+
+(unless (tell #:type _BOOL NSThread isMainThread)
+  (error 'racket/gui "cannot instantiate in a non-main place on Mac OS"))
+
+;; Hide the command-line arguments from NSApplication (see cocoa/queue.rkt)
+(void
+ (tell (tell NSUserDefaults standardUserDefaults)
+       registerDefaults:
+       (tell NSDictionary
+             dictionaryWithObjects:
+             (tell NSArray
+                   arrayWithObjects: #:type (_vector i _NSString) (vector "NO")
+                   count: #:type _NSUInteger 1)
+             forKeys:
+             (tell NSArray
+                   arrayWithObjects: #:type (_vector i _NSString) (vector "NSTreatUnknownArgumentsAsOpen")
+                   count: #:type _NSUInteger 1))))
+
+(define app (tell NSApplication sharedApplication))
+
+;; ------------------------------------------------------------
+;; wake-up event
+
+(define wake-evt
+  (tell NSEvent
+        otherEventWithType: #:type _NSUInteger NSApplicationDefined
+        location: #:type _NSPoint (make-NSPoint 0.0 0.0)
+        modifierFlags: #:type _NSUInteger 0
+        timestamp: #:type _double 0.0
+        windowNumber: #:type _NSUInteger 0
+        context: #:type _pointer #f
+        subtype: #:type _short 0
+        data1: #:type _NSInteger 0
+        data2: #:type _NSInteger 0))
+(retain wake-evt)
+(define (post-dummy-event)
+  (tell #:type _void app postEvent: wake-evt atStart: #:type _BOOL YES))
+
+;; ------------------------------------------------------------
+;; application delegate
+
+(define-objc-class RacketSkiaAppDelegate NSObject
+  []
+  [-a _NSUInteger (applicationShouldTerminate: [_id a])
+      (queue-quit-event)
+      0]
+  [-a _BOOL (application: [_id theApplication] openFile: [_NSString filename])
+      (queue-file-event (string->path filename))
+      (post-dummy-event)
+      #t]
+  [-a _void (applicationDidFinishLaunching: [_id notification])
+      (queue-start-empty-event)]
+  [-a _BOOL (applicationShouldHandleReopen: [_id a] hasVisibleWindows: [_BOOL has-visible?])
+      has-visible?])
+
+(define app-delegate (tell (tell RacketSkiaAppDelegate alloc) init))
+(tellv app setDelegate: app-delegate)
+
+(define NSApplicationActivationPolicyRegular 0)
+(define NSApplicationActivationPolicyAccessory 1)
+(tellv app setActivationPolicy: #:type _int NSApplicationActivationPolicyAccessory)
+
+(define promoted? #f)
+(define (promote-to-gui!)
+  (unless promoted?
+    (set! promoted? #t)
+    (tellv app setActivationPolicy: #:type _int NSApplicationActivationPolicyRegular)
+    (install-app-menu)
+    (tellv app activateIgnoringOtherApps: #:type _BOOL #t)))
+
+;; A minimal application menu (the program's own menus are drawn in its
+;; windows): Hide, Hide Others, Quit.
+(define (install-app-menu)
+  (with-autorelease
+    (define mb (tell (tell NSMenu alloc) init))
+    (define app-item (tell (tell NSMenuItem alloc) init))
+    (tellv mb addItem: app-item)
+    (define app-menu (tell (tell NSMenu alloc) init))
+    (define name (let ([n (tell #:type _NSString (tell NSProcessInfo processInfo) processName)])
+                   (or n "Racket")))
+    (define (add title sel key)
+      (tellv app-menu addItem:
+             (tell (tell NSMenuItem alloc)
+                   initWithTitle: #:type _NSString title
+                   action: #:type _SEL sel
+                   keyEquivalent: #:type _NSString key)))
+    (add (string-append "Hide " name) (selector hide:) "h")
+    (add (string-append "Quit " name) (selector terminate:) "q")
+    (tellv app-item setSubmenu: app-menu)
+    (tellv app setMainMenu: mb)))
+
+(tellv app finishLaunching)
+
+;; ------------------------------------------------------------
+;; pipe + CFSocket: a background `sleep` in Racket's scheduler wakes AppKit
+
+(define pipe2 (get-ffi-obj 'pipe #f (_fun _pointer -> _int)))
+(define read2 (get-ffi-obj 'read #f (_fun _int _pointer _long -> _long)))
+(define read-buf (make-bytes 1))
+(define-values (ready_sock write_sock)
+  (let ([s (malloc 'raw 2 _int)])
+    (unless (zero? (pipe2 s))
+      (error "pipe didn't create fds"))
+    (let ([r (ptr-ref s _int 0)]
+          [w (ptr-ref s _int 1)])
+      (free s)
+      (values r w))))
+
+(define (socket_callback)
+  (read2 ready_sock read-buf 1)
+  (post-dummy-event))
+
+(define _CFIndex _uint)
+(define-cstruct _CFSocketContext ([version _CFIndex]
+                                  [info _pointer]
+                                  [retain (_fun #:atomic? #t #:async-apply (lambda (f) (f))
+                                                _pointer -> _pointer)]
+                                  [release (_fun #:atomic? #t #:async-apply (lambda (f) (f))
+                                                 _pointer -> _void)]
+                                  [copyDescription (_fun #:atomic? #t #:async-apply (lambda (f) (f))
+                                                         _pointer -> _NSString)]))
+(define (sock_retain v) #f)
+(define (sock_release v) (void))
+(define (sock_copy_desc v) "sock")
+(define sock-context (make-CFSocketContext 0 #f sock_retain sock_release sock_copy_desc))
+(define _CFSocketCallBack (_fun #:atomic? #t #:async-apply (lambda (f) (f)) -> _void))
+(define-cf CFAllocatorGetDefault (_fun -> _pointer))
+(define-cf CFSocketCreateWithNative (_fun _pointer _int _uint _CFSocketCallBack
+                                          _CFSocketContext-pointer -> _pointer))
+(define-cf CFSocketCreateRunLoopSource (_fun _pointer _pointer _CFIndex -> _pointer))
+(define-cf CFRunLoopAddSource (_fun _pointer _pointer _pointer -> _void))
+(define-cf kCFRunLoopDefaultMode _pointer)
+(define kCFSocketReadCallBack 1)
+(let* ([rl (tell #:type _pointer (tell NSRunLoop currentRunLoop) getCFRunLoop)]
+       [cfs (CFSocketCreateWithNative (CFAllocatorGetDefault) ready_sock kCFSocketReadCallBack
+                                      socket_callback sock-context)]
+       [source (CFSocketCreateRunLoopSource (CFAllocatorGetDefault) cfs 0)])
+  (CFRunLoopAddSource rl source kCFRunLoopDefaultMode))
+
+;; ------------------------------------------------------------
+;; event pump
+
+(define-cocoa NSDefaultRunLoopMode _id)
+(define distantFuture (tell NSDate distantFuture))
+(define NSAnyEventMask (sub1 (arithmetic-shift 1 (* 8 (ctype-sizeof _NSUInteger)))))
+
+;; atomic mode
+(define (check-one-event wait? dequeue?)
+  (pre-event-sync wait?)
+  (let ([pool (tell (tell NSAutoreleasePool alloc) init)])
+    (begin0
+      (let ([evt (with-blocking-tell
+                   (tell app nextEventMatchingMask: #:type _NSUInteger NSAnyEventMask
+                         untilDate: (if wait? distantFuture #f)
+                         inMode: NSDefaultRunLoopMode
+                         dequeue: #:type _BOOL dequeue?))])
+        (and evt
+             (begin
+               (when dequeue?
+                 (tellv app sendEvent: evt))
+               #t)))
+      (tellv pool release))))
+
+(define (dispatch-all-ready)
+  (when (check-one-event #f #t)
+    (dispatch-all-ready)))
+
+(define (sleep-until-event)
+  (check-one-event #t #f))
+
+(define started? #f)
+(define (start-event-pump!)
+  (unless started?
+    (set! started? #t)
+    (set-check-queue! (lambda () (check-one-event #f #f)))
+    (set-platform-queue-sync! (lambda () (dispatch-all-ready)))
+    (thread (lambda ()
+              (let loop ()
+                (sync/timeout 0.05 (system-idle-evt))
+                (sync queue-evt)
+                (atomically (dispatch-all-ready))
+                (loop))))
+    (post-dummy-event)
+    (unsafe-set-sleep-in-thread! sleep-until-event write_sock)))
+
+;; ------------------------------------------------------------
+;; geometry helpers (Cocoa screen coordinates are y-up from the main screen's bottom)
+
+(define (main-screen-height)
+  (NSSize-height (NSRect-size (tell #:type _NSRect (tell NSScreen mainScreen) frame))))
+
+(define (->int v) (inexact->exact (round v)))
+
+;; ------------------------------------------------------------
+;; images for presentation
+
+(define-cg CGColorSpaceCreateDeviceRGB (_fun -> _pointer))
+(define-cg CGColorSpaceRelease (_fun _pointer -> _void))
+(define-cf CFDataCreate (_fun _pointer _pointer _long -> _pointer))
+(define-cf CFRelease (_fun _pointer -> _void))
+(define-cg CGDataProviderCreateWithCFData (_fun _pointer -> _pointer))
+(define-cg CGDataProviderRelease (_fun _pointer -> _void))
+(define-cg CGImageCreate (_fun _size _size _size _size _size _pointer _uint32 _pointer
+                               _pointer _bool _int -> _pointer))
+(define-cg CGImageRelease (_fun _pointer -> _void))
+(define kCGImageAlphaPremultipliedFirst 2)
+(define kCGBitmapByteOrder32Little (arithmetic-shift 2 12))
+(define kCGBitmapByteOrder32Big (arithmetic-shift 4 12))
+(define color-space (CGColorSpaceCreateDeviceRGB))
+
+;; -> CGImageRef (caller releases), from a racket/draw bitmap
+(define (bitmap->cgimage bm)
+  (define s (send bm get-backing-scale))
+  (define pw (inexact->exact (ceiling (* s (send bm get-width)))))
+  (define ph (inexact->exact (ceiling (* s (send bm get-height)))))
+  (define surface (with-handlers ([exn:fail? (lambda (e) #f)])
+                    (send bm get-cairo-surface)))
+  (define-values (data stride order)
+    (cond
+      [(and surface
+            (begin (cairo_surface_flush surface) #t)
+            (cairo_image_surface_get_data* surface))
+       => (lambda (p)
+            ;; Cairo ARGB32: native-endian premultiplied = BGRA bytes on little-endian
+            (values (CFDataCreate #f p (* (cairo_image_surface_get_stride surface) ph))
+                    (cairo_image_surface_get_stride surface)
+                    kCGBitmapByteOrder32Little))]
+      [else
+       (define bstr (make-bytes (* 4 pw ph)))
+       (send bm get-argb-pixels 0 0 pw ph bstr #f #t #:unscaled? #t)
+       (values (CFDataCreate #f bstr (bytes-length bstr)) (* 4 pw) kCGBitmapByteOrder32Big)]))
+  (define prov (CGDataProviderCreateWithCFData data))
+  (define img (CGImageCreate pw ph 8 32 stride color-space
+                             (bitwise-ior order kCGImageAlphaPremultipliedFirst)
+                             prov #f #f 0))
+  (CGDataProviderRelease prov)
+  (CFRelease data)
+  img)
+
+;; ------------------------------------------------------------
+;; cursors
+
+(define cursors (make-hasheq))
+(define (cursor-for sym)
+  (or (hash-ref cursors sym #f)
+      (let ([c (case sym
+                 [(ibeam) (tell NSCursor IBeamCursor)]
+                 [(hand) (tell NSCursor pointingHandCursor)]
+                 [(cross bullseye) (tell NSCursor crosshairCursor)]
+                 [(size-n/s) (tell NSCursor resizeUpDownCursor)]
+                 [(size-e/w) (tell NSCursor resizeLeftRightCursor)]
+                 [(blank) (tell NSCursor arrowCursor)]
+                 [else (tell NSCursor arrowCursor)])])
+        (retain c)
+        (hash-set! cursors sym c)
+        c)))
+
+;; ------------------------------------------------------------
+;; input translation
+
+(define (mods-of flags)
+  (define (bit m s) (if (zero? (bitwise-and flags m)) null (list s)))
+  (append (bit NSShiftKeyMask 'shift)
+          (bit NSControlKeyMask 'control)
+          (bit NSCommandKeyMask 'meta)
+          (bit NSAlternateKeyMask 'alt)
+          (bit NSAlphaShiftKeyMask 'caps)))
+
+(define (buttons-now)
+  (define b (tell #:type _NSUInteger NSEvent pressedMouseButtons))
+  (append (if (bitwise-bit-set? b 0) '(left) null)
+          (if (bitwise-bit-set? b 1) '(right) null)
+          (if (bitwise-bit-set? b 2) '(middle) null)))
+
+(define (event-point view evt)
+  (define p (tell #:type _NSPoint view
+                  convertPoint: #:type _NSPoint (tell #:type _NSPoint evt locationInWindow)
+                  fromView: #f))
+  (values (NSPoint-x p) (NSPoint-y p)))
+
+(define (evt-time evt)
+  (inexact->exact (floor (* 1000 (tell #:type _double evt timestamp)))))
+
+(define (call-handler view e)
+  (define win (get-ivar view owner))
+  (when win ((send win get-handler) e)))
+
+(define (mouse view evt kind button)
+  (define-values (x y) (event-point view evt))
+  (call-handler view
+                (hevent kind x y button (buttons-now)
+                        (mods-of (tell #:type _NSUInteger evt modifierFlags))
+                        #f #f #f 0 0
+                        (tell #:type _NSInteger evt clickCount)
+                        (evt-time evt)))
+  (define win (get-ivar view owner))
+  (when win (send win apply-cursor)))
+
+(define (key view evt kind)
+  (define flags (tell #:type _NSUInteger evt modifierFlags))
+  (define code (tell #:type _ushort evt keyCode))
+  (define chars (tell #:type _NSString evt characters))
+  (define ign (tell #:type _NSString evt charactersIgnoringModifiers))
+  (define mods (mods-of flags))
+  (define special (map-key-code code))
+  (define k
+    (cond
+      [special special]
+      [(and (memq 'control mods) (string? ign) (= 1 (string-length ign)))
+       (string-ref ign 0)]
+      [(and (string? chars) (= 1 (string-length chars)))
+       (let ([c (string-ref chars 0)])
+         (case c
+           [(#\u7F) #\backspace]
+           [(#\u3) #\return]
+           [else c]))]
+      [else #f]))
+  (cond
+    [k
+     (call-handler view
+                   (hevent kind #f #f #f null mods k
+                           (and (string? ign) (= 1 (string-length ign)) (string-ref ign 0))
+                           #f 0 0 0 (evt-time evt)))]
+    [(and (eq? kind 'key-down) (string? chars) (positive? (string-length chars)))
+     (call-handler view (hevent 'text #f #f #f null mods #f #f chars 0 0 0 (evt-time evt)))]
+    [else (void)]))
+
+;; ------------------------------------------------------------
+;; the content view
+
+(define-objc-class RacketSkiaView NSView
+  [owner]
+  [-a _BOOL (isFlipped) #t]
+  [-a _BOOL (acceptsFirstResponder) #t]
+  [-a _BOOL (acceptsFirstMouse: [_id e]) #t]
+  [-a _BOOL (wantsUpdateLayer) #t]
+  [-a _void (updateLayer)
+      (define win (get-ivar self owner))
+      (when win (send win refresh-layer))]
+  [-a _void (mouseDown: [_id e]) (mouse self e 'mouse-down 'left)]
+  [-a _void (mouseUp: [_id e]) (mouse self e 'mouse-up 'left)]
+  [-a _void (mouseDragged: [_id e]) (mouse self e 'mouse-move #f)]
+  [-a _void (mouseMoved: [_id e]) (mouse self e 'mouse-move #f)]
+  [-a _void (mouseExited: [_id e]) (mouse self e 'mouse-leave #f)]
+  [-a _void (rightMouseDown: [_id e]) (mouse self e 'mouse-down 'right)]
+  [-a _void (rightMouseUp: [_id e]) (mouse self e 'mouse-up 'right)]
+  [-a _void (rightMouseDragged: [_id e]) (mouse self e 'mouse-move #f)]
+  [-a _void (otherMouseDown: [_id e]) (mouse self e 'mouse-down 'middle)]
+  [-a _void (otherMouseUp: [_id e]) (mouse self e 'mouse-up 'middle)]
+  [-a _void (otherMouseDragged: [_id e]) (mouse self e 'mouse-move #f)]
+  [-a _void (scrollWheel: [_id e])
+      (define-values (x y) (event-point self e))
+      (define precise? (tell #:type _BOOL e hasPreciseScrollingDeltas))
+      (define (d v) (if precise? (/ v 12.0) v))
+      (call-handler self
+                    (hevent 'wheel x y #f (buttons-now)
+                            (mods-of (tell #:type _NSUInteger e modifierFlags))
+                            #f #f #f
+                            (d (tell #:type _CGFloat e scrollingDeltaX))
+                            (d (tell #:type _CGFloat e scrollingDeltaY))
+                            0 (evt-time e)))]
+  [-a _void (keyDown: [_id e]) (key self e 'key-down)]
+  [-a _void (keyUp: [_id e]) (key self e 'key-up)]
+  [-a _void (cursorUpdate: [_id e])
+      (define win (get-ivar self owner))
+      (when win (send win apply-cursor))])
+
+;; window delegate
+(define-objc-class RacketSkiaWindow NSWindow
+  [owner]
+  [-a _BOOL (canBecomeKeyWindow) #t]
+  [-a _BOOL (canBecomeMainWindow) #t]
+  [-a _BOOL (windowShouldClose: [_id w])
+      (define win (get-ivar self owner))
+      (when win (send win notify 'close))
+      #f]
+  [-a _void (windowDidResize: [_id n])
+      (define win (get-ivar self owner))
+      (when win (send win notify 'resize))]
+  [-a _void (windowDidMove: [_id n])
+      (define win (get-ivar self owner))
+      (when win (send win notify 'move))]
+  [-a _void (windowDidBecomeKey: [_id n])
+      (define win (get-ivar self owner))
+      (when win (send win set-active! #t) (send win notify 'activate))]
+  [-a _void (windowDidResignKey: [_id n])
+      (define win (get-ivar self owner))
+      (when win (send win set-active! #f) (send win notify 'deactivate))]
+  [-a _void (windowDidChangeBackingProperties: [_id n])
+      (define win (get-ivar self owner))
+      (when win (send win notify 'scale))])
+
+(define NSTrackingMouseEnteredAndExited #x01)
+(define NSTrackingMouseMoved #x02)
+(define NSTrackingCursorUpdate #x04)
+(define NSTrackingActiveInKeyWindow #x20)
+(define NSTrackingActiveAlways #x80)
+(define NSTrackingInVisibleRect #x200)
+
+(define NSWindowStyleMaskFullScreen (arithmetic-shift 1 14))
+
+(define cocoa-window%
+  (class* object% (host-window<%>)
+    (init-field handler
+                [title ""] [x #f] [y #f] [w 100] [h 100]
+                [dialog? #f] [style null])
+    (super-new)
+
+    (define/public (get-handler) handler)
+
+    (define no-caption? (memq 'no-caption style))
+    (define resizable? (not (memq 'no-resize-border style)))
+    (define mask
+      (bitwise-ior
+       (if no-caption? NSBorderlessWindowMask NSTitledWindowMask)
+       (if dialog?
+           (bitwise-ior (if (memq 'close-button style) NSClosableWindowMask 0)
+                        (if (memq 'resize-border style) NSResizableWindowMask 0))
+           (bitwise-ior (if no-caption? 0 (bitwise-ior NSClosableWindowMask NSMiniaturizableWindowMask))
+                        (if resizable? NSResizableWindowMask 0)))))
+
+    (define win
+      (as-objc-allocation
+       (tell (tell RacketSkiaWindow alloc)
+             initWithContentRect: #:type _NSRect (make-NSRect (make-NSPoint 0 0) (make-NSSize (max 1 w) (max 1 h)))
+             styleMask: #:type _NSUInteger mask
+             backing: #:type _NSUInteger NSBackingStoreBuffered
+             defer: #:type _BOOL NO)))
+    (set-ivar! win owner this)
+    (tellv win setDelegate: win)
+    (tellv win setReleasedWhenClosed: #:type _BOOL #f)
+    (tellv win setAcceptsMouseMovedEvents: #:type _BOOL #t)
+    (tellv win setTitle: #:type _NSString (or title ""))
+    (when (memq 'float style)
+      (tellv win setLevel: #:type _NSInteger 3))
+
+    (define view
+      (as-objc-allocation
+       (tell (tell RacketSkiaView alloc)
+             initWithFrame: #:type _NSRect (make-NSRect (make-NSPoint 0 0) (make-NSSize (max 1 w) (max 1 h))))))
+    (set-ivar! view owner this)
+    (tellv view setWantsLayer: #:type _BOOL #t)
+    ;; don't stretch the last frame during a live resize
+    (tellv view setLayerContentsPlacement: #:type _NSInteger 11) ; NSViewLayerContentsPlacementTopLeft
+    (tellv view setLayerContentsRedrawPolicy: #:type _NSInteger 2) ; OnSetNeedsDisplay
+    (tellv win setContentView: view)
+    (let ([ta (tell (tell NSTrackingArea alloc)
+                    initWithRect: #:type _NSRect (make-NSRect (make-NSPoint 0 0) (make-NSSize 0 0))
+                    options: #:type _NSUInteger (bitwise-ior NSTrackingMouseEnteredAndExited
+                                                             NSTrackingMouseMoved
+                                                             NSTrackingCursorUpdate
+                                                             NSTrackingActiveAlways
+                                                             NSTrackingInVisibleRect)
+                    owner: view
+                    userInfo: #f)])
+      (tellv view addTrackingArea: ta)
+      (tellv ta release))
+
+    (when (or x y) (set-position (or x 0) (or y 0)))
+
+    (define shown? #f)
+    (define active? #f)
+    (define image #f)
+    (define cursor 'arrow)
+
+    (define/public (notify kind)
+      (handler (hevent kind 0 0 #f null null #f #f #f 0 0 0 (current-milliseconds))))
+    (define/public (set-active! on?) (set! active? on?))
+
+    (define/public (show on?)
+      (unless (eq? shown? (and on? #t))
+        (set! shown? (and on? #t))
+        (cond
+          [on?
+           (promote-to-gui!)
+           (tellv win makeKeyAndOrderFront: #f)
+           (notify 'expose)]
+          [else
+           (tellv win orderOut: #f)])))
+    (define/public (is-shown?) shown?)
+    (define/public (set-title s) (tellv win setTitle: #:type _NSString s))
+
+    (define/public (set-client-size nw nh)
+      (define-values (cx cy) (get-position))
+      (tellv win setContentSize: #:type _NSSize (make-NSSize (max 1 nw) (max 1 nh)))
+      (set-position cx cy))
+    (define/public (get-client-size)
+      (define r (tell #:type _NSRect view bounds))
+      (values (->int (NSSize-width (NSRect-size r)))
+              (->int (NSSize-height (NSRect-size r)))))
+
+    ;; client (content view) top-left in top-left-origin screen coordinates
+    (define/public (set-position nx ny)
+      (define f (tell #:type _NSRect win frame))
+      (define c (tell #:type _NSRect win contentRectForFrameRect: #:type _NSRect f))
+      (define title-h (- (NSSize-height (NSRect-size f)) (NSSize-height (NSRect-size c))))
+      (tellv win setFrameTopLeftPoint: #:type _NSPoint
+             (make-NSPoint nx (+ (- (main-screen-height) ny) title-h))))
+    (define/public (get-position)
+      (define f (tell #:type _NSRect win frame))
+      (define c (tell #:type _NSRect win contentRectForFrameRect: #:type _NSRect f))
+      (values (->int (NSPoint-x (NSRect-origin c)))
+              (->int (- (main-screen-height)
+                        (+ (NSPoint-y (NSRect-origin c)) (NSSize-height (NSRect-size c)))))))
+
+    (define/public (get-backing-scale)
+      (tell #:type _CGFloat win backingScaleFactor))
+
+    (define/public (present bm)
+      (define img (bitmap->cgimage bm))
+      (atomically
+       (with-autorelease
+         (define layer (tell view layer))
+         (when layer
+           (tellv layer setContentsScale: #:type _CGFloat (send bm get-backing-scale))
+           (tellv layer setContents: #:type _pointer img))))
+      (when image (CGImageRelease image))
+      (set! image img))
+    (define/public (refresh-layer)
+      (when image
+        (define layer (tell view layer))
+        (when layer (tellv layer setContents: #:type _pointer image))))
+
+    (define/public (activate)
+      (tellv app activateIgnoringOtherApps: #:type _BOOL #t)
+      (tellv win makeKeyAndOrderFront: #f))
+    (define/public (is-active?) active?)
+
+    (define/public (set-min-size mw mh)
+      (tellv win setContentMinSize: #:type _NSSize (make-NSSize (max 1 mw) (max 1 mh))))
+    (define/public (set-max-size mw mh)
+      (tellv win setContentMaxSize: #:type _NSSize (make-NSSize (or mw 32000) (or mh 32000))))
+
+    (define/public (set-cursor c)
+      (set! cursor c)
+      (apply-cursor))
+    (define/public (apply-cursor)
+      (tellv (cursor-for cursor) set))
+
+    (define/public (set-modified on?)
+      (tellv win setDocumentEdited: #:type _BOOL on?))
+    (define/public (minimize on?)
+      (if on? (tellv win miniaturize: #f) (tellv win deminiaturize: #f)))
+    (define/public (maximize on?)
+      (unless (eq? (and on? #t) (is-maximized?))
+        (tellv win zoom: #f)))
+    (define/public (is-minimized?) (tell #:type _BOOL win isMiniaturized))
+    (define/public (is-maximized?) (tell #:type _BOOL win isZoomed))
+    (define/public (fullscreen on?)
+      (unless (eq? (and on? #t) (is-fullscreen?))
+        (tellv win toggleFullScreen: #f)))
+    (define/public (is-fullscreen?)
+      (positive? (bitwise-and (tell #:type _NSUInteger win styleMask) NSWindowStyleMaskFullScreen)))
+    (define/public (destroy)
+      (show #f))))
+
+;; ------------------------------------------------------------
+
+(define-appkit NSBeep (_fun -> _void))
+(define-appkit NSPasteboardTypeString _id)
+
+(define host%
+  (class* object% (host<%>)
+    (super-new)
+    (define/public (start!) (start-event-pump!))
+    (define/public (make-window handler
+                                #:title [title ""]
+                                #:x [x #f] #:y [y #f] #:w [w 100] #:h [h 100]
+                                #:dialog? [dialog? #f]
+                                #:parent [parent #f]
+                                #:style [style null])
+      (new cocoa-window% [handler handler] [title title] [x x] [y y] [w w] [h h]
+           [dialog? dialog?] [style style]))
+
+    (define/public (screen-size all?)
+      (define s (tell NSScreen mainScreen))
+      (define r (if all?
+                    (tell #:type _NSRect s frame)
+                    (tell #:type _NSRect s visibleFrame)))
+      (values (->int (NSSize-width (NSRect-size r))) (->int (NSSize-height (NSRect-size r)))))
+    (define/public (screen-origin all?)
+      (define s (tell NSScreen mainScreen))
+      (define f (tell #:type _NSRect s frame))
+      (define r (if all? f (tell #:type _NSRect s visibleFrame)))
+      (values (->int (NSPoint-x (NSRect-origin r)))
+              (->int (- (NSSize-height (NSRect-size f))
+                        (+ (NSPoint-y (NSRect-origin r)) (NSSize-height (NSRect-size r)))))))
+    (define/public (screen-count)
+      (tell #:type _NSUInteger (tell NSScreen screens) count))
+    (define/public (backing-scale)
+      (tell #:type _CGFloat (tell NSScreen mainScreen) backingScaleFactor))
+
+    (define/public (clipboard-text)
+      (atomically
+       (with-autorelease
+         (tell #:type _NSString (tell NSPasteboard generalPasteboard)
+               stringForType: NSPasteboardTypeString))))
+    (define/public (set-clipboard-text! s)
+      (atomically
+       (with-autorelease
+         (define pb (tell NSPasteboard generalPasteboard))
+         (tellv pb clearContents)
+         (tell #:type _BOOL pb setString: #:type _NSString s forType: NSPasteboardTypeString))))
+    (define/public (clipboard-bitmap) #f)
+    (define/public (set-clipboard-bitmap! bm) (void))
+
+    (define/public (bell) (NSBeep))
+    (define/public (has-hover?) #t)
+    (define/public (mouse-position)
+      (define p (tell #:type _NSPoint NSEvent mouseLocation))
+      (values (->int (NSPoint-x p))
+              (->int (- (main-screen-height) (NSPoint-y p)))
+              (buttons-now)
+              (mods-of (tell #:type _NSUInteger NSEvent modifierFlags))))
+    (define/public (dark-mode?)
+      (define name (tell #:type _NSString (tell (tell app effectiveAppearance) name) description))
+      (and name (regexp-match? #rx"Dark" name)))
+    (define/public (single-surface?) #f)
+    (define/public (show-keyboard on?) (void))
+    (define/public (wake!) (post-dummy-event))))

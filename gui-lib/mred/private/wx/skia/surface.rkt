@@ -31,6 +31,10 @@
 
     (send root set-surface! this)
 
+    ;; host windows may report events while being created; ignore those
+    (define ready? #f)
+    (define (es) (send frame get-eventspace))
+
     (define host-win
       (send the-host make-window
             (lambda (e) (host-event e))
@@ -38,8 +42,6 @@
             #:dialog? dialog? #:style style))
 
     (define/public (get-host-window) host-win)
-
-    (define (es) (send frame get-eventspace))
 
     ;; ------------------------------------------------------------
     ;; rendering
@@ -92,7 +94,8 @@
     (define/public (host-event e)
       ;; may be called in atomic mode from any thread
       (define kind (hevent-kind e))
-      (case kind
+      (case (and ready? kind)
+        [(#f) (void)]
         [(expose) (invalidate)]
         [(scale) (invalidate)]
         [else
@@ -101,6 +104,7 @@
            (queue-event ev (lambda () (dispatch-host-event e))))]))
 
     (define/public (dispatch-host-event e)
+      (when trace? (eprintf "skia: ~s\n" e))
       (case (hevent-kind e)
         [(resize) (send frame on-host-resize) (invalidate)]
         [(move) (send frame on-host-move)]
@@ -187,6 +191,7 @@
            (set-hover hit e))
          (when (and (eq? kind 'mouse-down) (not capture-wx))
            (set! capture-wx hit))
+         (when (and trace? (not (eq? kind 'mouse-move))) (eprintf "  target ~s\n" target))
          (when target
            (define l? (and (memq 'left buttons-down) #t))
            (define m? (and (memq 'middle buttons-down) #t))
@@ -290,9 +295,12 @@
       (define sym (or (and c (send (send c get-driver) get-standard))
                       (and wx (send wx get-default-cursor))
                       'arrow))
-      (send host-win set-cursor sym))))
+      (send host-win set-cursor sym))
+
+    (set! ready? #t)))
 
 (define (->long v) (inexact->exact (floor v)))
+(define trace? (and (getenv "PLT_SKIA_TRACE") #t))
 
 ;; Draw view `v` (whose superview origin is at ox, oy in root coordinates)
 ;; clipped to `clip` = (list l t r b) in root coordinates.

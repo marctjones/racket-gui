@@ -3,4 +3,4 @@
 (require racket/class
          "the-host.rkt")
 
-(send the-host start!)
+(void (send the-host start!))
