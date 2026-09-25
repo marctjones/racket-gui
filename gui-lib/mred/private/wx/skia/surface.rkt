@@ -144,8 +144,12 @@
     (define/public (render-now)
       (call-with-semaphore render-lock (lambda () (do-render))))
 
+    ;; a window that fades out keeps its last frame
+    (define frozen? #f)
+    (define/public (set-frozen! on?) (set! frozen? on?) (unless on? (invalidate)))
+
     (define/private (do-render)
-      (when (and (pair-or-all? dirty) (send host-win is-shown?))
+      (when (and (pair-or-all? dirty) (not frozen?) (send host-win is-shown?))
         (define region (begin (start-atomic) (begin0 dirty (set! dirty null) (end-atomic))))
         (define t-start (metrics-now))
         (define-values (w h) (send host-win get-client-size))
@@ -534,8 +538,9 @@
 
 ;; Draw view `v` (whose superview origin is at ox, oy in root coordinates)
 ;; clipped to `clip` = (list l t r b) in root coordinates.
-(define (render-view-tree v dc ox oy clip)
-  (unless (send v is-hidden?)
+(define (render-view-tree v dc ox oy clip [alpha 1.0])
+  (unless (or (send v is-hidden?) (zero? (* alpha (get-field alpha v))))
+    (define a (* alpha (get-field alpha v)))
     (define vx (+ ox (send v get-x)))
     (define vy (+ oy (send v get-y)))
     (define vw (send v get-width))
@@ -554,7 +559,8 @@
               (- (car c) vx) (- (cadr c) vy)
               (- (caddr c) (car c)) (- (cadddr c) (cadr c)))
         (reset-dc! dc)
+        (unless (= a 1.0) (send dc set-alpha a))
         (with-handlers ([exn:fail? (lambda (e) (report-draw-error v e))])
           (send v draw dc)))
       (for ([sv (in-list (send v get-subviews))])
-        (render-view-tree sv dc (- vx (get-field sx v)) (- vy (get-field sy v)) c)))))
+        (render-view-tree sv dc (- vx (get-field sx v)) (- vy (get-field sy v)) c a)))))

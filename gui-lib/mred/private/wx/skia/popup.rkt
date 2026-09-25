@@ -8,7 +8,8 @@
          "local.rkt"
          "view.rkt"
          "theme.rkt"
-         "host.rkt")
+         "host.rkt"
+         "anim.rkt")
 
 (provide (protect-out popup%
                       list-popup%
@@ -40,13 +41,26 @@
       (send view set-frame nx ny (min w rw) (min h rh))
       (send root add-subview view)
       (set! open? #t)
-      (send surface push-popup this))
+      (send surface push-popup this)
+      ;; fade in (the popup takes the input at once)
+      (cond
+        [(animations-on?)
+         (send view set-alpha 0.0)
+         (animate! view MENU-IN-MS (lambda (t) (send view set-alpha t)))]
+        [else (send view set-alpha 1.0)]))
 
     (define/public (close)
       (when open?
         (set! open? #f)
-        (send view remove-from-superview)
-        (send surface pop-popup this)
+        (send surface pop-popup this)   ; the input goes back to the window now
+        (cond
+          [(animations-on?)
+           ;; fade out, then leave the view tree (unless opened again meanwhile)
+           (define a0 (send view get-alpha))
+           (animate! view MENU-OUT-MS
+                     (lambda (t) (send view set-alpha (* a0 (- 1.0 t))))
+                     (lambda () (unless open? (send view remove-from-superview))))]
+          [else (send view remove-from-superview)])
         (on-close)))
 
     (define/public (on-close) (void))

@@ -136,6 +136,15 @@
     (define/public (set-min-size mw mh) (void))
     (define/public (set-max-size mw mh) (void))
     (define/public (set-cursor c) (void))
+    ;; opacity (dialog animations) and input being ignored while a window fades out
+    (define alpha 1.0)
+    (define/public (set-alpha a) (set! alpha a) (when shown? (send host composite-soon!)))
+    (define/public (get-alpha) alpha)
+    (define ignore-input? #f)
+    (define/public (set-ignore-input on?)
+      (set! ignore-input? on?)
+      (send host input-windows-changed this on?))
+    (define/public (ignores-input?) ignore-input?)
     (define/public (set-text-caret x y w h) (send host set-text-caret this x y w h))
     (define/public (set-modified on?) (void))
     (define/public (minimize on?) (void))
@@ -174,6 +183,16 @@
               (when (pair? windows) (activate-window (car windows)))
               (set! last-frame #f)
               (void (thread (lambda () (composite!))))]))
+    ;; windows that take input: shown, not fading out (front first)
+    (define/private (input-windows) (filter (lambda (w) (not (send w ignores-input?))) windows))
+    (define/public (input-windows-changed win ignoring?)
+      (when ignoring?
+        (send win set-active! #f)
+        (when (eq? grab win) (set! grab #f))
+        (define l (input-windows))
+        (when (pair? l) (activate-window (car l)))))
+    (define/public (composite-soon!) (void (thread (lambda () (composite!)))))
+
     (define/public (activate-window win)
       (for ([o (in-list windows)] #:unless (eq? o win)) (send o set-active! #f))
       (send win set-active! #t))
@@ -196,6 +215,7 @@
           ;; one full-screen window: present its frame as is
           [(and (pair? shown) (null? (cdr shown))
                 (not (send (car shown) is-dialog?))
+                (= 1.0 (send (car shown) get-alpha))
                 (let ([f (send (car shown) get-frame)])
                   (and (= (send f get-width) screen-w)
                        (= (send f get-height) screen-h)
@@ -213,11 +233,15 @@
            (for ([win (in-list (reverse shown))])
              (define f (send win get-frame))
              (define-values (x y) (send win get-position))
+             (define a (send win get-alpha))
              (when (send win is-dialog?)
-               (send dc set-brush (make-brush #:color (make-color 0 0 0 0.3)))
+               (send dc set-alpha 1.0)
+               (send dc set-brush (make-brush #:color (make-color 0 0 0 (* 0.3 a))))
                (send dc set-pen (make-pen #:style 'transparent))
                (send dc draw-rectangle 0 0 screen-w screen-h))
-             (send dc draw-bitmap f x y))
+             (send dc set-alpha a)
+             (send dc draw-bitmap f x y)
+             (send dc set-alpha 1.0))
            screen-bm]))
       (set! last-frame bm)
       (set! present-count (add1 present-count))
@@ -286,7 +310,7 @@
     ;; input
 
     (define/private (window-at px py)
-      (for/first ([win (in-list windows)]
+      (for/first ([win (in-list (input-windows))]
                   #:when (let-values ([(x y) (send win get-position)]
                                       [(w h) (send win get-client-size)])
                            (and (<= x px (+ x w)) (<= y py (+ y h)))))
@@ -322,7 +346,7 @@
              (send w notify 'expose)))]
         [(= t EV_DOWN)
          ;; modal: touches go to the front-most window
-         (set! grab (and (pair? windows) (car windows)))
+         (set! grab (let ([l (input-windows)]) (and (pair? l) (car l))))
          (set! grab-button (if (= 1 (appevent-key ev)) 'right 'left))
          (mouse 'mouse-down grab grab-button (list grab-button) (max 1 (appevent-pad ev)))]
         [(= t EV_MOVE)
@@ -339,7 +363,7 @@
            (deliver win (hevent 'wheel (- px x) (- py y) #f null mods #f #f #f
                                 (appevent-dx ev) (appevent-dy ev) 0 now)))]
         [(or (= t EV_CHAR) (= t EV_KEY))
-         (define win (and (pair? windows) (car windows)))
+         (define win (let ([l (input-windows)]) (and (pair? l) (car l))))
          (when win
            (define k (if (= t EV_CHAR)
                          (let ([c (appevent-key ev)])
@@ -428,6 +452,9 @@
     (define/public (has-hover?) #f)
     (define/public (mouse-position) (values 0 0 null null))
     (define/public (dark-mode?) #f)
+    (define/public (reduce-motion?)
+      (define f (get-ffi-obj "UIAccessibilityIsReduceMotionEnabled" #f (_fun -> _bool) (lambda () #f)))
+      (and f (f)))
     (define/public (single-surface?) #t)
     (define/public (show-keyboard on?) (app-kb (if on? 1 0)))
     ;; where the text caret is (window points of the front window), for the input method's candidates

@@ -57,6 +57,11 @@
   ;; itself: run it sparingly). Headed skia windows are activated and key like native ones and
   ;; get the same injected NSEvents, so the two are measured the same way.
   (environment-variables-set! e #"PLT_SKIA_NO_ACTIVATE" (and (not headed?) #"1"))
+  ;; skia animations off unless measured (backend "skia-anim")
+  (environment-variables-set! e #"PLT_SKIA_ANIMATIONS" (if (equal? backend "skia-anim") #"1" #"0"))
+  (when (equal? backend "skia-anim")
+    (environment-variables-set! e #"PLT_GUI_BACKEND" #"skia")
+    (environment-variables-set! e #"PLT_DRAW_BACKEND" #"skia"))
   (environment-variables-set! e #"PLT_SKIA_PRESENT" (and (equal? backend "skia-before") #"cgimage"))
   e)
 

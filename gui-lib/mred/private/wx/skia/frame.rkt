@@ -11,6 +11,7 @@
          "window.rkt"
          "host.rkt"
          "the-host.rkt"
+         "anim.rkt"
          "../../syntax.rkt"
          "../../lock.rkt"
          "../common/queue.rkt")
@@ -167,12 +168,43 @@
     ;; ------------------------------------------------------------
     ;; show
 
+    (define fading-out? #f)
     (define/public (direct-show on?)
       ;; in atomic mode
-      (if on?
-          (show-children)
-          (hide-children))
-      (send host-win show on?)
+      (define fade? (and is-a-dialog? (animations-on?)
+                         (object-method-arity-includes? host-win 'set-alpha 1)
+                         (object-method-arity-includes? host-win 'set-ignore-input 1)))
+      (cond
+        [(and fade? (not on?) (send host-win is-shown?))
+         ;; disappear: the window stops taking input and rendering at once and fades out,
+         ;; then is really hidden (unless shown again meanwhile)
+         (send surface set-frozen! #t)
+         (send host-win set-ignore-input #t)
+         (hide-children)
+         (set! fading-out? #t)
+         (animate! host-win DIALOG-OUT-MS
+                   (lambda (t) (send host-win set-alpha (- 1.0 t)))
+                   (lambda ()
+                     (set! fading-out? #f)
+                     (send host-win show #f)
+                     (send host-win set-alpha 1.0)
+                     (send host-win set-ignore-input #f)
+                     (send surface set-frozen! #f)))]
+        [else
+         (if on?
+             (show-children)
+             (hide-children))
+         (when (and on? fading-out?)
+           ;; shown again while fading out: stop the fade
+           (set! fading-out? #f)
+           (send surface set-frozen! #f)
+           (send host-win set-ignore-input #f))
+         (when (and fade? on? (not (send host-win is-shown?)))
+           (send host-win set-alpha 0.0))
+         (send host-win show on?)
+         (when (and fade? on?)
+           ;; appear (the dialog takes its input at once)
+           (animate! host-win DIALOG-IN-MS (lambda (t) (send host-win set-alpha (max t (send host-win get-alpha))))))])
       (register-frame-shown this on?)
       (if on?
           (hash-set! shown-frames this #t)

@@ -7,6 +7,10 @@
 ;; preferences: keep them in a private home directory, not the user's.
 (require racket/file)
 
+;; no animations in tests unless a test measures them (anim-test.rkt)
+(unless (getenv "PLT_SKIA_ANIMATIONS")
+  (void (putenv "PLT_SKIA_ANIMATIONS" "0")))
+
 (unless (getenv "PLT_DRAW_BACKEND")
   (void (putenv "PLT_DRAW_BACKEND" "skia")))
 

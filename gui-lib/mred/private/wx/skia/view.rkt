@@ -22,6 +22,7 @@
            [hidden? #f]
            [surface #f]             ; set only on a root view
            [clips? #t]
+           [alpha 1.0]              ; opacity of this view and its subviews (animations)
            [hit? #t]                ; can be the target of pointer input
            [sx 0] [sy 0])           ; scroll offset of the subviews (canvas-panel%)
     (super-new)
@@ -74,6 +75,12 @@
         (set-needs-display)
         (set! x nx) (set! y ny) (set! w (max 0 nw)) (set! h (max 0 nh))
         (set-needs-display)))
+
+    (define/public (set-alpha a)
+      (unless (= a alpha)
+        (set! alpha a)
+        (invalidate-own-area)))
+    (define/public (get-alpha) alpha)
 
     (define/public (set-hidden on?)
       (unless (eq? hidden? (and on? #t))

@@ -318,7 +318,7 @@
 (define use-iosurface? (and IOSurfaceCreate
                             (not (equal? (getenv "PLT_SKIA_PRESENT") "cgimage"))
                             (not force-argb?)))
-(import-class NSNumber NSAttributedString NSData NSURL)
+(import-class NSNumber NSAttributedString NSData NSURL NSWorkspace)
 
 ;; the general pasteboard, or a private one named by PLT_SKIA_PASTEBOARD (tests)
 (define (the-pasteboard)
@@ -907,6 +907,26 @@
     (define/public (set-max-size mw mh)
       (tellv win setContentMaxSize: #:type _NSSize (make-NSSize (or mw 32000) (or mh 32000))))
 
+    ;; opacity (dialog animations); a window that fades out ignores the mouse and gives
+    ;; the keyboard to the next of our windows at once
+    (define/public (set-alpha a)
+      (atomically (tellv win setAlphaValue: #:type _CGFloat (exact->inexact a))))
+    (define/public (get-alpha) (tell #:type _CGFloat win alphaValue))
+    (define/public (set-ignore-input on?)
+      (atomically
+       (with-autorelease
+         (tellv win setIgnoresMouseEvents: #:type _BOOL on?)
+         (when (and on? (tell #:type _BOOL win isKeyWindow))
+           (define wins (tell app orderedWindows))
+           (define next
+             (for/or ([i (in-range (tell #:type _NSUInteger wins count))])
+               (define w (tell wins objectAtIndex: #:type _NSUInteger i))
+               (and (not (ptr-equal? w win))
+                    (tell #:type _BOOL w isVisible)
+                    (tell #:type _BOOL w isKindOfClass: (tell RacketSkiaWindow class))
+                    w)))
+           (when next (tellv next makeKeyWindow))))))
+
     (define/public (set-cursor c)
       (set! cursor c)
       (apply-cursor))
@@ -1016,6 +1036,9 @@
               (->int (- (main-screen-height) (NSPoint-y p)))
               (buttons-now)
               (mods-of (tell #:type _NSUInteger NSEvent modifierFlags))))
+    ;; the system's Reduce Motion setting (read only)
+    (define/public (reduce-motion?)
+      (tell #:type _BOOL (tell NSWorkspace sharedWorkspace) accessibilityDisplayShouldReduceMotion))
     (define/public (dark-mode?)
       (define name (tell #:type _NSString (tell (tell app effectiveAppearance) name) description))
       (and name (regexp-match? #rx"Dark" name)))

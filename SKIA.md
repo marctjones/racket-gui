@@ -26,7 +26,10 @@ PLT_GUI_BACKEND=skia racket hello.rkt
 PLT_GUI_BACKEND=skia PLT_SKIA_HOST=headless racket hello.rkt
 ```
 
-Other environment variables: `PLT_SKIA_NO_ACTIVATE=1` (macOS host: never take the
+Other environment variables: `PLT_SKIA_ANIMATIONS=0/1` (menu fade in/out, dialog
+appear/disappear, 100-150 ms; on by default unless the system's Reduce Motion is on,
+read with `NSWorkspace accessibilityDisplayShouldReduceMotion` / `UIAccessibilityIsReduceMotionEnabled`;
+the headless host counts as reduce-motion; the tests set 0), `PLT_SKIA_NO_ACTIVATE=1` (macOS host: never take the
 focus: an accessory application without Dock icon or menu bar, windows ordered in
 without becoming key; set by the live tests and the performance harness), `PLT_SKIA_TRACE=1` prints every host event as it is
 dispatched; `PLT_SKIA_CONTROL_FONT` overrides the control font face;
@@ -182,6 +185,7 @@ own event loops can be driven.
 | redraw-test | incremental redraw: changes repaint only their views' areas, and the frame equals a full redraw after label, check box, canvas, typing, relayout, list scrolling, popup and resize changes |
 | metrics-test | `PLT_SKIA_METRICS`: input, frame, memory, first-frame records and the summarizer |
 | clipboard-cocoa-test | macOS: clipboard images through the host on a private pasteboard (PNG round trip, TIFF-only images from other applications, text) |
+| anim-test | `PLT_SKIA_ANIMATIONS=1`: menu and dialog fades, input during and right after them, time to visible/closed/next input |
 | halfdraw-test | no frame in the middle of a callback (view-tree changes, direct canvas drawing), but frames for callbacks that sleep to animate or compute for long |
 | live-cocoa-test | macOS, `PLT_SKIA_LIVE=1` only: real NSEvents to a visible window (click, typing) |
 | ime-test | composition: marked text drawn at the caret of an editor or text field without changing it, commit inserts, dead keys, cancel; frames consistent |
@@ -272,6 +276,24 @@ change repainted the whole window and made a new CGImage, which Core
 Animation copied at commit (~5 ms for 1600x1200 pixels, measured directly with
 `CATransaction flush`); now a keystroke repaints the dirty rectangles and
 copies those rows into an IOSurface (~0.1 ms commit).
+
+Optional animations (`anim.rkt`, `PLT_SKIA_ANIMATIONS=1`; measured by
+`anim-test.rkt` on the headless host). They only change what is drawn: a menu gives up
+the input when it starts fading out, a dialog takes its input when it starts fading in,
+and a dialog's `show #f` returns at once while its window fades out ignoring input.
+
+| | animations off | animations on |
+|---|---|---|
+| popup menu: fully visible | first frame | 122 ms (fade-in 120) |
+| popup menu: gone after Escape | first frame | 94 ms (fade-out 100) |
+| next click after closing a menu: handled after | 0 ms | 0 ms |
+| dialog: fully visible | first frame | 156 ms (fade-in 150) |
+| dialog: `show` returns after Escape | 0 ms | 0 ms |
+| dialog: gone from the screen | at once | 124 ms (fade-out 120) |
+
+On macOS the dialog fade is the NSWindow's `alphaValue` (checked live: 0.13 ... 1.0 in
+~150 ms, then 0.63 ... 0 in ~120 ms with `ignoresMouseEvents` set, then hidden); on iOS
+the host composites the dialog (and its dimming) with that opacity.
 
 `guibench.rkt` (the coordinator's script: a 900x700 frame with 12 buttons, 6
 check boxes, a choice, a 50-item list box, a canvas painting 1500 rectangles +

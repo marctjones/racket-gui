@@ -91,6 +91,20 @@
     (define/public (set-min-size mw mh) (set! min-w (max 1 mw)) (set! min-h (max 1 mh)))
     (define/public (set-max-size mw mh) (void))
     (define/public (set-cursor c) (set! cursor c))
+    ;; opacity (dialog animations) and input being ignored while a window fades out
+    (define alpha 1.0)
+    (define alpha-log null) ; newest first, for tests
+    (define/public (set-alpha a) (set! alpha a) (set! alpha-log (cons a alpha-log)))
+    (define/public (get-alpha) alpha)
+    (define/public (get-alpha-log) (reverse alpha-log))
+    (define/public (clear-alpha-log!) (set! alpha-log null))
+    (define ignore-input? #f)
+    (define/public (set-ignore-input on?)
+      (set! ignore-input? on?)
+      (when (and on? active?)
+        (deactivate)
+        (send host activate-next this)))
+    (define/public (ignores-input?) ignore-input?)
     (define/public (set-modified on?) (set! modified? on?))
     (define/public (minimize on?) (set! minimized? on?))
     (define/public (maximize on?) (set! maximized? on?))
@@ -101,7 +115,7 @@
     (define/public (destroy) (show #f))
 
     ;; input injection (tests); coordinates are client points
-    (define/public (inject e) (handler e))
+    (define/public (inject e) (unless ignore-input? (handler e)))
 
     (define/private (mk kind)
       (hevent kind 0 0 #f null null #f #f #f 0 0 0 (current-milliseconds)))))
@@ -149,6 +163,7 @@
     (define/public (has-hover?) #t)
     (define/public (mouse-position) (values 0 0 null null))
     (define/public (dark-mode?) (equal? (getenv "PLT_SKIA_DARK") "1"))
+    (define/public (reduce-motion?) #t) ; no display: no animations unless PLT_SKIA_ANIMATIONS=1
     (define/public (single-surface?) #f)
     (define keyboard? #f)
     (define/public (show-keyboard on?) (set! keyboard? (and on? #t)))
