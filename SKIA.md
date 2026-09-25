@@ -490,6 +490,15 @@ resize, `PLT_SKIA_METRICS`, the performance harness, `PLT_SKIA_NO_ACTIVATE`.
 271 headless checks pass on both draw backends (Skia and Cairo); 282 with the
 live macOS tests (`PLT_SKIA_LIVE=1`).
 
+**GPU window surfaces** (`v0.5.0-gpu`, issue #4): windows render into Skia GPU
+surfaces on Metal on macOS and iOS by default (CPU fallback: `PLT_SKIA_GPU=0`,
+the Cairo backend, no Metal). Tests (2026-09-25): 313 checks pass with
+`PLT_SKIA_GPU=1` (headless windows on offscreen Metal frames, live AppKit tests
+on IOSurface-texture presentation) and 299 with `PLT_SKIA_GPU=0`; racket-draw's
+dc.rkt 1386/1386 on both backends, skia-compare unchanged; on the iPad
+simulator hello, form, notepad, canvas, bigbang and blackjack pass on GPU
+frames, including a cold first launch.
+
 ## Limits (current)
 
 * GPU window surfaces exist only for Metal (macOS, iOS). Linux (and the
