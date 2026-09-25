@@ -593,8 +593,7 @@ injected Escape), so they were run for skia only. The two backends are close
 on Linux: skia's view-tree drawing on Skia's CPU raster is slower for the heavy
 canvas (the shim's per-call overhead, see racket-skia bench-linux) and costs a
 little more to idle for scrolling, while start-up to first paint is faster and
-DrRacket's typing tail is shorter. An earlier preview on the applehv VM gave
-the same picture.
+DrRacket's typing tail is shorter.
 
 ## Status
 
