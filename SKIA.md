@@ -311,6 +311,13 @@ window was checked by eye with the Cairo backend (M1); Skia-backend frames
 were checked by eye from headless snapshots only (the screen was locked
 during the later live runs, which the AppKit tests do not need).
 
+**v0.4.0-gaps**: incremental redraw with IOSurface presentation, live resize,
+input methods and dead keys (macOS and iOS), clipboard images, image cursors,
+file drag-and-drop, no half-drawn frames, motion compression, one paint per
+resize, `PLT_SKIA_METRICS`, the performance harness, `PLT_SKIA_NO_ACTIVATE`.
+271 headless checks pass on both draw backends (Skia and Cairo); 282 with the
+live macOS tests (`PLT_SKIA_LIVE=1`).
+
 ## Limits (current)
 
 * The frame is a raster bitmap (Skia on the CPU); on macOS its dirty rows are
