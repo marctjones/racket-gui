@@ -164,6 +164,7 @@ own event loops can be driven.
 | present-cocoa-test | macOS: both ways of turning a frame into a CGImage give the same pixels; IOSurface presentation after partial updates shows exactly the frame |
 | redraw-test | incremental redraw: changes repaint only their views' areas, and the frame equals a full redraw after label, check box, canvas, typing, relayout, list scrolling, popup and resize changes |
 | metrics-test | `PLT_SKIA_METRICS`: input, frame, memory, first-frame records and the summarizer |
+| halfdraw-test | no frame in the middle of a callback (view-tree changes, direct canvas drawing), but frames for callbacks that sleep to animate or compute for long |
 | live-cocoa-test | macOS, `PLT_SKIA_LIVE=1` only: real NSEvents to a visible window (click, typing) |
 | metrics-harness / metrics-scenarios / guibench | not tests: the performance comparison (see Performance) |
 
@@ -305,17 +306,17 @@ during the later live runs, which the AppKit tests do not need).
 * Frames render in a Racket thread of their own (so that programs animating
   inside a callback are seen); a render waits up to 100 ms for a canvas that
   is drawing into its backing store.
-* The iOS host is written against the UIKit shim's protocol but not yet run
-  on a simulator or device; it polls the shim's event queue every 8 ms.
+* The iOS host runs on the simulator under racket-mobile's app runner (not yet
+  on a device); UIKit wakes Racket's scheduler through a pipe.
 * No native menu bar on macOS: menus are in the window; the application menu
   only has Hide and Quit.
 * No tooltips, no accessibility tree yet (PLAN.md Track A).
-* View-tree changes are not locked against the render thread: a rapid
-  `set-size`/`show` may be seen half-applied for one frame (the next render
-  corrects it).
-* The render thread waits for canvases only between the backing dc's
-  `suspend-flush` and `resume-flush`; a program drawing directly on a canvas's
-  dc outside `on-paint` may be presented mid-drawing.
+* Changes made by a callback of the window's eventspace are presented when the
+  callback returns (or when it pauses: sleeping or waiting lets the system go
+  idle, so animations inside callbacks are seen; or after 100 ms of computing),
+  so no frame shows a view tree or a canvas changed half-way. Drawing on a
+  canvas's dc from another thread (not the eventspace's) can still be seen
+  mid-sequence, as with the native backends.
 
 ## Upstream files touched
 
