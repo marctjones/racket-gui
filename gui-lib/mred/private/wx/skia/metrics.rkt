@@ -27,7 +27,11 @@
          metrics-input-dispatched!
          metrics-frame!
          metrics-note!
-         metrics-flush!)
+         metrics-flush!
+         ;; process helpers, also used by backend-independent harnesses
+         process-rss-kb
+         process-footprint-kb
+         since-process-start)
 
 (define metrics-file (let ([v (getenv "PLT_SKIA_METRICS")])
                        (and v (not (equal? v "")) v)))
@@ -166,6 +170,9 @@
                   (- (* 1000.0 uptime) (* 10.0 start-ticks)))]
         [else #f]))
 
+(define (process-rss-kb) (let ([r (rss-bytes)]) (and r (quotient r 1024))))
+(define (process-footprint-kb) (let ([f (and rusage-footprint (rusage-footprint))]) (and f (quotient f 1024))))
+
 (define (emit-mem!)
   (emit! 'ev "mem" 't (t)
          'rss_kb (let ([r (rss-bytes)]) (and r (quotient r 1024)))
@@ -206,7 +213,7 @@
 
 ;; A frame of window `win` (any eq?-comparable key) was rendered and presented:
 ;; render-start, render-end and present-end are values of (current-inexact-monotonic-milliseconds)
-(define (metrics-frame! win title render-start render-end present-end w h)
+(define (metrics-frame! win title render-start render-end present-end w h [area 1.0])
   (when metrics-on?
     (define rs (- render-start t0))
     (define pe (- present-end t0))
@@ -215,7 +222,7 @@
     (define total (- present-end render-start))
     (emit! 'ev "frame" 't rs 'win (eq-hash-code win) 'title title 'w w 'h h
            'render_ms (- render-end render-start) 'present_ms (- present-end render-end)
-           'frame_ms total
+           'frame_ms total 'area area
            'since_prev_ms (and prev (- pe prev))
            'late_16 (> total 16.7) 'late_8 (> total 8.3))
     (when first-frame?

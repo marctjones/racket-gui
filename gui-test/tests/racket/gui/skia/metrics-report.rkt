@@ -6,9 +6,14 @@
 ;; frame-time percentiles, frames over the 8.3/16.7 ms budgets, hitches
 ;; (frames or input latencies over 50 and 100 ms), time to first frame and to
 ;; interactive, and peak resident memory. --json prints the same as one JSON object.
-(require json racket/list racket/math racket/cmdline)
+;;   racket metrics-report.rkt --compare <harness-results.jsonl>
+;; prints the backends of a metrics-harness.rkt run side by side (medians over runs).
+(require json racket/list racket/math racket/cmdline racket/string)
 
-(provide summarize)
+(provide summarize
+         read-records
+         compare
+         print-comparison)
 
 (define (percentile xs p)
   (cond
@@ -101,14 +106,64 @@
           (fmt (hash-ref h 'peak_rss_kb)) (fmt (hash-ref h 'peak_footprint_kb))
           (fmt (hash-ref h 'peak_racket_kb)) (fmt (hash-ref h 'gc_ms))))
 
+;; ------------------------------------------------------------ harness results, side by side
+;; records: {"backend","run","scenario","metric","value"}. For a metric with several samples
+;; per run: p50/p95/p99/max and counts over 50 and 100 ms, each the median over the runs;
+;; for a single value per run: the median over the runs.
+(define (median xs) (and (pair? xs) (let ([v (sort xs <)] [n (length xs)])
+                                       (if (odd? n) (list-ref v (quotient n 2))
+                                           (/ (+ (list-ref v (sub1 (quotient n 2))) (list-ref v (quotient n 2))) 2)))))
+(define (compare records)
+  (define rs (filter (lambda (r) (hash-has-key? r 'backend)) records))
+  (define keys (remove-duplicates (map (lambda (r) (cons (hash-ref r 'scenario) (hash-ref r 'metric))) rs)))
+  (define backends (remove-duplicates (map (lambda (r) (hash-ref r 'backend)) rs)))
+  (for/list ([k keys])
+    (cons k
+          (for/list ([b backends])
+            (define mine (filter (lambda (r) (and (equal? (hash-ref r 'backend) b)
+                                                  (equal? (cons (hash-ref r 'scenario) (hash-ref r 'metric)) k)))
+                                 rs))
+            (define by-run (group-by (lambda (r) (hash-ref r 'run)) mine))
+            (define runs (for/list ([g by-run]) (filter real? (map (lambda (r) (hash-ref r 'value)) g))))
+            (define multi? (ormap (lambda (xs) (> (length xs) 1)) runs))
+            (define (med f) (median (filter real? (map f (filter pair? runs)))))
+            (list b (length by-run)
+                  (if multi?
+                      (hasheq 'n (med length) 'p50 (med (lambda (xs) (percentile xs 0.5)))
+                              'p95 (med (lambda (xs) (percentile xs 0.95))) 'p99 (med (lambda (xs) (percentile xs 0.99)))
+                              'max (med (lambda (xs) (apply max xs)))
+                              'over50 (med (lambda (xs) (count (lambda (x) (> x 50)) xs)))
+                              'over100 (med (lambda (xs) (count (lambda (x) (> x 100)) xs))))
+                      (hasheq 'value (med car))))))))
+
+(define (print-comparison records)
+  (define rows (compare records))
+  (define backends (if (pair? rows) (map car (cdar rows)) null))
+  (printf "~a\n" (string-join (cons "scenario/metric" (for/list ([b backends]) (format "~a: p50 / p95 / p99 / max  [>50ms >100ms] (runs)" b))) " | "))
+  (for ([row rows])
+    (printf "~a/~a" (caar row) (cdar row))
+    (for ([cell (cdr row)])
+      (define h (caddr cell))
+      (if (hash-has-key? h 'value)
+          (printf " | ~a: ~a (~a)" (car cell) (fmt (hash-ref h 'value)) (cadr cell))
+          (printf " | ~a: ~a / ~a / ~a / ~a  [~a ~a] (~a)" (car cell)
+                  (fmt (hash-ref h 'p50)) (fmt (hash-ref h 'p95)) (fmt (hash-ref h 'p99)) (fmt (hash-ref h 'max))
+                  (fmt (hash-ref h 'over50)) (fmt (hash-ref h 'over100)) (cadr cell))))
+    (newline)))
+
 (module+ main
   (define json? #f)
+  (define compare? #f)
   (define files
     (command-line
      #:once-each [("--json") "print JSON" (set! json? #t)]
+     [("--compare") "the files are metrics-harness.rkt results: print backends side by side" (set! compare? #t)]
      #:args files files))
   (for ([f files])
-    (define h (summarize (read-records f)))
-    (if json?
-        (begin (write-json (hash-set h 'file f)) (newline))
-        (print-summary f h))))
+    (cond
+      [compare? (print-comparison (read-records f))]
+      [else
+       (define h (summarize (read-records f)))
+       (if json?
+           (begin (write-json (hash-set h 'file f)) (newline))
+           (print-summary f h))])))
