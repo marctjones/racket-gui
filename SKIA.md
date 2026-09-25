@@ -126,12 +126,49 @@ is installed; the program's menus are in its windows.
 ## Tests
 
 `gui-test/tests/racket/gui/skia/` (run with `raco test`): the tests require
-`harness.rkt` first, which selects the skia platform and the headless host,
-then drive windows with `mred/private/wx/skia/testing.rkt`
-(`find-skia-window`, `skia-click`, `skia-key`, `skia-type`, `skia-wheel`,
-`skia-close`, `skia-resize`, `skia-snapshot`, `skia-pixel`, `pump-events`).
-`live-cocoa-test.rkt` posts real NSEvents to a visible window and runs only
-with `PLT_SKIA_LIVE=1`.
+`harness.rkt` first, which selects the skia platform, the headless host and
+racket/draw's Skia backend (the primary configuration; set
+`PLT_DRAW_BACKEND=native` to run them on Cairo), and moves preferences to a
+private home directory. They drive windows with
+`mred/private/wx/skia/testing.rkt` (`find-skia-window`, `skia-click`,
+`skia-mouse`, `skia-key`, `skia-type`, `skia-wheel`, `skia-close`,
+`skia-resize`, `skia-snapshot`, `skia-pixel`, `pump-events`); programs run in
+their own eventspace (`run-program`) so modal dialogs and programs with their
+own event loops can be driven.
+
+| file | covers |
+|---|---|
+| hello-test | the M1 program: window, pixels of a canvas, button clicks, press-and-drag-off |
+| input-test | canvas mouse events and coordinates, capture, enter/leave, focus on click, keys with modifiers, wheel, Tab, resize/on-size, close box |
+| text-field-test | typing, key and drag selection, Cmd-A/C/X/V and the clipboard, Enter, Tab between fields |
+| form-test | samples/form.rkt: text field, choice popup, radio box, group box, check boxes, list box, tab panel, slider, gauge, menu bar (click and shortcut), modal message box |
+| controls-test | Tab/Shift-Tab/Space/arrows over controls, focus rings, disabled controls, list-box extended selection, double click, columns and headers, popup-menu on a canvas, scrolling panel, combo-field% |
+| dialogs-test | message-box, get-text-from-user, color and font dialogs, get-file (path-dialog%) |
+| games-test | games/mines, same, lights-out, blackjack (pasteboard cards with animation) |
+| apps-test | the guide's hello, the canvas sample, a text% notepad, pict, 2htdp/universe big-bang, slideshow, plot-frame |
+| drracket-test | DrRacket starts, runs a typed program (Cmd-R), evaluates in the REPL, opens a menu |
+| present-cocoa-test | macOS: both ways of turning a frame into a CGImage give the same pixels |
+| live-cocoa-test | macOS, `PLT_SKIA_LIVE=1` only: real NSEvents to a visible window (click, typing) |
+
+## Status
+
+**M1** (`v0.1.0-wx-skia-m1`): `PLT_GUI_BACKEND=skia racket hello.rkt` shows a
+live macOS window (message, button, canvas); headless host and tests.
+
+**M2** (`v0.2.0-wx-skia-m2`): all controls of the task list (frame, dialog,
+panel, group and tab panels, canvas and canvas panel, button, check box, radio
+box, choice, list box with multiple/extended selection and columns, message,
+slider, gauge, text fields and editor canvases, combo fields, in-window menu
+bar and popup menus), keyboard focus and traversal, clipboard, the standard
+dialogs; `samples/{hello,form,canvas}.rkt` (only the require changed; form.rkt
+also had its harness-only `set-callback!` replaced by a tab-panel callback),
+games (mines, same, lights-out, blackjack), a big-bang world, slideshow,
+plot-frame, and DrRacket, all driven by headless scripted tests.
+
+Test counts (2026-09-25): 180 headless checks pass with `PLT_DRAW_BACKEND=skia`
+(racket/draw on Skia, Cairo not loaded) and the same 180 with the Cairo
+backend; the live AppKit test (2 checks) passes with both. Rendering was also
+checked by eye on macOS for M1 (a live window with Cairo and with Skia).
 
 ## Limits (current)
 
@@ -145,7 +182,15 @@ with `PLT_SKIA_LIVE=1`.
 * Image cursors show the arrow; only the standard cursor shapes are mapped.
 * Live window resizing on macOS shows the last frame until the resize ends.
 * Clipboard: text only across processes; other types (e.g. editor snips)
-  stay in-process.
+  stay in-process. No clipboard bitmaps on macOS yet.
+* Frames render in a Racket thread of their own (so that programs animating
+  inside a callback are seen); a render waits up to 100 ms for a canvas that
+  is drawing into its backing store.
+* The iOS host is written against the UIKit shim's protocol but not yet run
+  on a simulator or device; it polls the shim's event queue every 8 ms.
+* No native menu bar on macOS: menus are in the window; the application menu
+  only has Hide and Quit.
+* No tooltips, no accessibility tree yet (PLAN.md Track A).
 
 ## Upstream files touched
 
