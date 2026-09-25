@@ -284,6 +284,12 @@ check boxes, a choice, a 50-item list box, a canvas painting 1500 rectangles +
 | `text%` insert 2000 chars (yield every 50) | 232-291 | 693-856 | **216-247** |
 | 30 `resize`s with relayout | 4.8-6.0 | 3.8-3.9 | 3.9-4.6 |
 
+`--headed` runs the skia windows activated and key, exactly as the native
+backend's (which always activates itself); without it the skia runs set
+`PLT_SKIA_NO_ACTIVATE=1` and never take the focus (their windows are not key,
+which does not change what the harness measures: input is given to the
+NSWindow directly). The numbers above are headed runs (before the switch existed).
+
 Reproduce: `racket gui-test/tests/racket/gui/skia/metrics-harness.rkt --runs 3
 --backends native,skia-before,skia --drracket --screen` (about 6 minutes; opens
 windows), and `racket gui-test/tests/racket/gui/skia/guibench.rkt` with and

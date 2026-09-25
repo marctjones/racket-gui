@@ -25,6 +25,7 @@
 (define drracket? #f)
 (define screen? #f)
 (define out-file #f)
+(define headed? #f)
 (command-line
  #:once-each
  [("--runs") n "runs per backend (default 3)" (set! runs (string->number n))]
@@ -33,7 +34,10 @@
  [("--scenarios") s "comma-separated scenario names" (set! scenarios (string-split s ","))]
  [("--drracket") "also DrRacket startup and typing (a process of its own)" (set! drracket? #t)]
  [("--screen") "also input-to-screen (needs the screen-recording permission)" (set! screen? #t)]
- [("--out") f "JSON lines output (default: a temporary file)" (set! out-file f)])
+ [("--out") f "JSON lines output (default: a temporary file)" (set! out-file f)]
+ [("--headed") "skia runs in real, activated, key windows (as the native backend always does);
+                without it the skia host never takes the focus (PLT_SKIA_NO_ACTIVATE=1)"
+               (set! headed? #t)])
 
 (define out (or out-file (path->string (make-temporary-file "skia-harness-~a.jsonl"))))
 (define racket (find-system-path 'exec-file))
@@ -49,8 +53,10 @@
   ;; skia-before: the skia platform as it was before incremental redraw: every change
   ;; repaints the whole window, and frames reach the screen as a new CGImage each time
   (environment-variables-set! e #"PLT_SKIA_FULL_REDRAW" (and (equal? backend "skia-before") #"1"))
-  ;; the skia host never takes the focus (the native backend activates itself: run it sparingly)
-  (environment-variables-set! e #"PLT_SKIA_NO_ACTIVATE" #"1")
+  ;; the skia host never takes the focus unless --headed (the native backend always activates
+  ;; itself: run it sparingly). Headed skia windows are activated and key like native ones and
+  ;; get the same injected NSEvents, so the two are measured the same way.
+  (environment-variables-set! e #"PLT_SKIA_NO_ACTIVATE" (and (not headed?) #"1"))
   (environment-variables-set! e #"PLT_SKIA_PRESENT" (and (equal? backend "skia-before") #"cgimage"))
   e)
 
