@@ -50,6 +50,7 @@
 (define app-gpu-disable (ffi "app_gpu_disable" (_fun -> _void) (lambda () (void))))
 (define app-gpu-paused (ffi "app_gpu_paused" (_fun -> _int) (lambda () 0)))
 (define app-gpu-context (ffi "app_gpu_context" (_fun -> _pointer) (lambda () #f)))
+(define app-max-fps (ffi "app_max_fps" (_fun -> _int) (lambda () 60)))
 
 (define EV_DOWN 1) (define EV_MOVE 2) (define EV_UP 3) (define EV_CHAR 4)
 (define EV_KEY 5) (define EV_WHEEL 6) (define EV_RESIZE 7) (define EV_HOVER 8)
@@ -131,6 +132,9 @@
     (define/public (make-frame-bitmap fw fh s) (send host make-frame-bitmap fw fh s))
     ;; in the background, iOS forbids GPU work: the surface waits (and keeps what is dirty)
     (define/public (can-render?) (send host can-render?))
+    ;; frame pacing (as on macOS, metal-cocoa.rkt): the drawable pool gives at most one frame
+    ;; per display refresh, and a blocked nextDrawable blocks every Racket thread
+    (define/public (present-delay) (send host present-delay))
     (define/public (present bm [rects #f])
       (set! frame bm)
       (send host composite!))
@@ -219,6 +223,18 @@
     (define/public (make-frame-bitmap fw fh s)
       (and gpu-context (make-gpu-bitmap gpu-context fw fh #:backing-scale s)))
     (define/public (can-render?) (or (not gpu-context) (zero? (app-gpu-paused))))
+    (define next-present-at 0.0)
+    (define/public (present-delay)
+      (if gpu? (max 0.0 (- next-present-at (current-inexact-monotonic-milliseconds))) 0.0))
+    (define present-started 0.0)
+    (define/private (presented!)
+      ;; the next present one refresh after this one began
+      (set! next-present-at (+ present-started (* 0.97 refresh-ms))))
+    ;; ms per display refresh (ProMotion iPads refresh at 120 Hz)
+    (define refresh-ms
+      (let ([fps (or (let ([v (getenv "PLT_SKIA_IOS_FPS")]) (and v (string->number v)))
+                     (app-max-fps))])
+        (/ 1000.0 (if (and (real? fps) (positive? fps)) fps 60))))
 
     (define/public (composite!)
       (call-with-semaphore lock (lambda () (do-composite!))))
@@ -243,6 +259,7 @@
       (cond
         [(= 1 (app-gpu-paused)) #t] ; backgrounded: nothing may be drawn; the next expose repaints
         [else
+         (set! present-started (current-inexact-monotonic-milliseconds))
          (define canvas (app-gpu-begin (exact->inexact screen-w) (exact->inexact screen-h) scale))
          (cond
            [canvas
@@ -256,6 +273,7 @@
                 (fill-canvas-rect! canvas 0 0 (* scale screen-w) (* scale screen-h) #x4D000000))
               (draw-gpu-bitmap! canvas (send win get-frame) (* scale x) (* scale y)))
             (app-gpu-end)
+            (presented!)
             #t]
            [else
             (set! gpu-failures (add1 gpu-failures))
@@ -333,12 +351,14 @@
       (cond
         [(= 1 (app-gpu-paused)) #t] ; backgrounded: nothing may be drawn; the next expose repaints
         [else
+         (set! present-started (current-inexact-monotonic-milliseconds))
          (define canvas (app-gpu-begin (exact->inexact (/ pw scale)) (exact->inexact (/ ph scale)) scale))
          (cond
            [canvas
             (set! gpu-failures 0)
             (gpu-draw-pixels canvas data pw ph stride)
             (app-gpu-end)
+            (presented!)
             #t]
            [else
             (set! gpu-failures (add1 gpu-failures))

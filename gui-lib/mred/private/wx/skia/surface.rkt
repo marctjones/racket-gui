@@ -54,6 +54,7 @@
     (define host-frame? (object-method-arity-includes? host-win 'make-frame-bitmap 3))
     (define host-can-render? (object-method-arity-includes? host-win 'can-render? 0))
     (define host-paced? (object-method-arity-includes? host-win 'present-delay 0))
+    (define last-render-ms 0.0)
 
     (when (object-method-arity-includes? host-win 'set-owner! 1)
       (send host-win set-owner! this))
@@ -141,7 +142,8 @@
            ;; frame pacing: a host that shows at most one frame per display refresh (Metal)
            ;; says how long to wait; waiting here, before rendering, keeps frames fresh
            (when host-paced?
-             (define d (send host-win present-delay))
+             ;; start rendering early enough to present on time
+             (define d (- (send host-win present-delay) last-render-ms))
              (when (d . > . 0.0) (sleep (/ d 1000.0))))
            (set! render-pending? #f)
            (with-handlers ([exn:fail? (lambda (e)
@@ -186,6 +188,7 @@
                  (or (not host-can-render?) (send host-win can-render?)))
         (define region (begin (start-atomic) (begin0 dirty (set! dirty null) (end-atomic))))
         (define t-start (metrics-now))
+        (define t-start* (current-inexact-monotonic-milliseconds))
         (define-values (w h) (send host-win get-client-size))
         (define s (send host-win get-backing-scale))
         (define pw (max 1 w))
@@ -230,6 +233,7 @@
                               rects))
         (set! render-count (add1 render-count))
         (define t-render (metrics-now))
+        (set! last-render-ms (- (current-inexact-monotonic-milliseconds) t-start*))
         (send host-win present bm (and (list? last-region) last-region))
         (when t-start
           (metrics-frame! this (send host-win get-title) t-start t-render (metrics-now) w h

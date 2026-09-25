@@ -150,7 +150,8 @@
            (define t3 (current-inexact-monotonic-milliseconds))
            (set! last-frame bm)
            (set! failures 0)
-           (set! next-present-at (+ t3 (* 0.95 (refresh-interval))))
+           ;; the next present one refresh after this one began
+           (set! next-present-at (+ t0 (* 0.97 (refresh-interval))))
            (set! last-timing (vector (- t1 t0) (- t2 t1) (- t3 t2)))
            (when trace? (eprintf "metal present: nextDrawable ~a draw ~a flush+present ~a ms\n"
                                  (/ (round (* 100 (- t1 t0))) 100.) (/ (round (* 100 (- t2 t1))) 100.)
