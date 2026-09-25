@@ -22,7 +22,8 @@
            [hidden? #f]
            [surface #f]             ; set only on a root view
            [clips? #t]
-           [hit? #t])               ; can be the target of pointer input
+           [hit? #t]                ; can be the target of pointer input
+           [sx 0] [sy 0])           ; scroll offset of the subviews (canvas-panel%)
     (super-new)
 
     ;; geometry is kept in exact integers (points)
@@ -97,11 +98,21 @@
       (define s (get-surface))
       (when s (send s invalidate)))
 
+    (define/public (set-scroll-offset nx ny)
+      (unless (and (= nx sx) (= ny sy))
+        (set! sx nx) (set! sy ny)
+        (set-needs-display)))
+    (define/public (get-scroll-x) sx)
+    (define/public (get-scroll-y) sy)
+
     ;; point in this view's coordinates -> root coordinates
     (define/public (to-root px py)
       (if superview
-          (send superview to-root (+ px x) (+ py y))
+          (send superview subview-to-root (+ px x) (+ py y))
           (values (+ px x) (+ py y))))
+    ;; point in the (scrolled) coordinate space of this view's subviews
+    (define/public (subview-to-root px py)
+      (to-root (- px sx) (- py sy)))
     (define/public (from-root px py)
       (define-values (ax ay) (to-root 0 0))
       (values (- px ax) (- py ay)))
@@ -130,5 +141,5 @@
            (and (<= vx px) (< px (+ vx (get-field w v)))
                 (<= vy py) (< py (+ vy (get-field h v)))
                 (or (for/or ([c (in-list (reverse (get-field subviews v)))])
-                      (loop c vx vy))
+                      (loop c (- vx (get-field sx v)) (- vy (get-field sy v))))
                     (and (pred v) v)))))))

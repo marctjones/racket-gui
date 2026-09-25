@@ -1,12 +1,16 @@
 #lang racket/base
 ;; Shared helpers for the skia platform tests. Require this module FIRST:
-;; it selects the skia platform and its headless host before racket/gui loads.
-(require mred/private/wx/skia/headless-env)
+;; it selects the skia platform, its headless host and (unless
+;; PLT_DRAW_BACKEND is set) racket/draw's Skia backend before racket/gui and
+;; racket/draw load.
+(require "test-env.rkt"
+         mred/private/wx/skia/headless-env)
 (require racket/class
          racket/gui/base
          rackunit
          mred/private/wx/skia/testing)
 (provide (all-from-out mred/private/wx/skia/testing)
+         draw-backend-name
          client->window
          find-area
          find-areas
@@ -19,6 +23,10 @@
          region-changed?)
 
 ;; a window's client point of `area` (relative to its top-left) in window coords
+;; 'skia or 'native: the racket/draw backend these tests run on
+(define (draw-backend-name)
+  ((dynamic-require 'racket/draw/unsafe/skia-config 'draw-backend)))
+
 ;; Instantiates the module at `path` (or calls a thunk) in a fresh eventspace,
 ;; so that its callbacks, including modal dialogs and programs that run their
 ;; own event loop (e.g. a game unit that yields until its frame closes), run in

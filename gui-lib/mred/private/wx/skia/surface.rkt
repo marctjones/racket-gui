@@ -384,4 +384,4 @@
         (with-handlers ([exn:fail? (lambda (e) (report-draw-error v e))])
           (send v draw dc)))
       (for ([sv (in-list (send v get-subviews))])
-        (render-view-tree sv dc vx vy c)))))
+        (render-view-tree sv dc (- vx (get-field sx v)) (- vy (get-field sy v)) c)))))

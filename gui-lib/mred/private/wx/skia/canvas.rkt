@@ -382,10 +382,11 @@
        (set! combo-items (append combo-items (list str)))
        #t)
      (define/public (on-combo-select i) (void))
+     ;; mred calls this after its own popup callback (see wxtextfield.rkt),
+     ;; so `on-popup` is not called from here
      (define/public (popup-combo)
-       (on-popup)
        (define s (send (get-wx-window) get-surface))
-       (when (and s (pair? combo-items))
+       (when (and s (pair? combo-items) (null? (send s get-popups)))
          (define-values (ox oy) (send outer to-root 0 0))
          ((dynamic-require 'mred/private/wx/skia/popup 'show-list-popup)
           s
@@ -505,8 +506,9 @@
 
     (define/override (is-panel?) #t)
 
+    ;; the children move with the scroll bars
     (define/override (reset-dc-for-autoscroll)
-      ;; children are positioned relative to the scrolled origin
+      (send (get-content-view) set-scroll-offset (get-virtual-h-pos) (get-virtual-v-pos))
       (super reset-dc-for-autoscroll))
 
     (super-new)))

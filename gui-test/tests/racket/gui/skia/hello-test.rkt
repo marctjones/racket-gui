@@ -16,6 +16,9 @@
 (define w (find-skia-window "Hello Skia"))
 (check-true (and w #t) "the frame has a host window")
 (check-equal? (skia-host-kind) 'headless)
+(check-equal? (draw-backend-name)
+              (if (equal? (getenv "PLT_DRAW_BACKEND") "native") 'native 'skia)
+              "racket/draw runs on the backend the tests target")
 
 (let-values ([(cw ch) (skia-window-size w)])
   (check-equal? (list cw ch) '(400 300)))
