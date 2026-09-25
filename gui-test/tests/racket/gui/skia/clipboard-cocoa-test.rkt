@@ -6,7 +6,7 @@
          racket/draw
          ffi/unsafe
          ffi/unsafe/objc
-         (only-in mred/private/wx/cocoa/types _NSString)
+         (only-in "cocoa-types.rkt" _NSString)
          rackunit)
 
 (when (eq? (system-type) 'macosx)

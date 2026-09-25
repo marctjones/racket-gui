@@ -7,7 +7,7 @@
          racket/gui/base
          ffi/unsafe
          ffi/unsafe/objc
-         (only-in mred/private/wx/cocoa/types _NSString _NSRange make-NSRange _NSPoint make-NSPoint _NSRect NSRect-origin NSRect-size NSPoint-x NSSize-width)
+         (only-in "cocoa-types.rkt" _NSString _NSRange make-NSRange _NSPoint make-NSPoint _NSRect NSRect-origin NSRect-size NSPoint-x NSSize-width)
          (only-in mred/private/wx/skia/the-host the-host)
          rackunit)
 

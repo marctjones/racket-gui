@@ -60,9 +60,17 @@
                     #:when (if (regexp? title)
                                (regexp-match? title (send w get-title))
                                (equal? title (send w get-title))))
+          (activate-for-test w)
           w)
         (and (< (current-inexact-milliseconds) deadline)
              (begin (sleep 0.01) (loop))))))
+
+;; The headless host activates a window when it is shown; a session without a keyboard
+;; (sway headless) never gives a GTK window the focus, so give it the focus here
+(define (activate-for-test w)
+  (when (and (eq? host-kind 'gtk) (not (send w is-active?)))
+    (send w inject (ev 'activate 0 0))
+    (pump-events)))
 
 ;; Let every eventspace handle its queued events (including repaints) until
 ;; nothing is left to do. In the current eventspace's handler thread, events

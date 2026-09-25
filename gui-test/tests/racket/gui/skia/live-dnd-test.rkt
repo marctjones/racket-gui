@@ -8,7 +8,7 @@
          racket/gui/base
          ffi/unsafe
          ffi/unsafe/objc
-         (only-in mred/private/wx/cocoa/types _NSString _NSPoint make-NSPoint _NSSize _NSUInteger)
+         (only-in "cocoa-types.rkt" _NSString _NSPoint make-NSPoint _NSSize _NSUInteger)
          rackunit)
 
 (when (and (getenv "PLT_SKIA_LIVE") (eq? (system-type) 'macosx))

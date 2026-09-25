@@ -12,7 +12,7 @@
          ffi/unsafe
          ffi/unsafe/objc
          (only-in mred/private/wx/common/freeze call-as-nonatomic-retry-point)
-         (only-in mred/private/wx/cocoa/types _NSString _NSSize make-NSSize)
+         (only-in "cocoa-types.rkt" _NSString _NSSize make-NSSize)
          rackunit)
 
 (when (and (getenv "PLT_SKIA_LIVE") (eq? (system-type) 'macosx))

@@ -172,13 +172,16 @@
 (define GDK_HINT_MAX_SIZE 4)
 (define GDK_WINDOW_TYPE_HINT_DIALOG 1)
 (define GDK_DELETE 0)
+(define GDK_FOCUS_CHANGE 12)
 (define GDK_BUTTON_RELEASE 7)
 (define GDK_KEY_RELEASE 9)
 (define GDK_CROSSING_NORMAL 0)
 
 ;; one Racket point = ui-scale logical pixels (1.0 unless configured, see resolution.rkt)
 (define ui-scale (let ([s (get-interface-scale-factor 0)]) (if (and (real? s) (positive? s)) s 1.0)))
-(define (->pt v) (/ v ui-scale))
+;; logical pixels -> points: exact integers, as racket/gui expects of positions and sizes
+;; (and as the headless host gives); pointer coordinates lose their subpixel part
+(define (->pt v) (inexact->exact (floor (/ v ui-scale))))
 (define (->px v) (* v ui-scale))
 
 ;; PLT_SKIA_NO_ACTIVATE=1 (tests, benchmarks): windows never take the keyboard focus
@@ -720,10 +723,28 @@
     ;; An hevent for mouse, wheel, key and close is turned into the GdkEvent a compositor
     ;; would send and given to gtk_main_do_event, so it takes the same path (signals, the
     ;; input method, translation) as real input. Other kinds go to the handler directly.
+    ;; A session without a keyboard (sway headless) never gives a window the keyboard focus,
+    ;; so input injected into a window that does not have it first gives it the focus, as
+    ;; a user's click or the compositor would ('activate / 'deactivate do only that).
     (define/public (inject ev)
       (case (hevent-kind ev)
-        [(mouse-down mouse-up mouse-move wheel key-down key-up close) (atomically (synthesize ev))]
+        [(mouse-down mouse-up mouse-move wheel key-down key-up close)
+         (atomically
+          (unless (or active? no-activate?) (synthesize-focus #t))
+          (synthesize ev))]
+        [(activate deactivate) (atomically (synthesize-focus (eq? (hevent-kind ev) 'activate)))]
         [else (handler ev)]))
+
+    (define/private (synthesize-focus in?)
+      (when in? (send host deactivate-others this))
+      (define gev (gdk_event_new GDK_FOCUS_CHANGE))
+      (ptr-set! gev _pointer 1 (g_object_ref (gtk_widget_get_window win)))
+      (ptr-set! gev _int8 (* 2 (ctype-sizeof _pointer)) 1)
+      (set-GdkEventFocus-in! (cast gev _pointer _GdkEventFocus-pointer) (if in? 1 0))
+      (define kb (gdk_seat_get_keyboard (gdk_display_get_default_seat (gdk_display_get_default))))
+      (when kb (gdk_event_set_device gev kb))
+      (gtk_main_do_event gev)
+      (gdk_event_free gev))
 
     (define/private (synthesize ev)
       (define kind (hevent-kind ev))
@@ -876,6 +897,10 @@
     (define/public (note-window win on?)
       (set! windows (let ([l (remq win windows)]) (if on? (cons win l) l))))
     (define/public (get-windows) windows)
+    ;; synthesized focus (tests): one window has it at a time
+    (define/public (deactivate-others w)
+      (for ([o (in-list windows)] #:unless (eq? o w))
+        (when (send o is-active?) (send o inject (hevent 'deactivate 0 0 #f null null #f #f #f 0 0 1 0)))))
 
     (define/private (monitor)
       (define d (gdk_display_get_default))
