@@ -738,7 +738,7 @@
              initWithFrame: #:type _NSRect (make-NSRect (make-NSPoint 0 0) (make-NSSize (max 1 w) (max 1 h))))))
     (set-ivar! view owner this)
     (tellv view registerForDraggedTypes: (tell NSArray arrayWithObject: #:type _NSString "public.file-url"))
-    ;; GPU window surface (metal-cocoa.rkt): a CAMetalLayer hosted by the view, or #f
+    ;; GPU window surface (metal-cocoa.rkt), or #f
     (define metal (and gpu? (metal-context) (new metal-presenter% [view view])))
     (tellv view setWantsLayer: #:type _BOOL #t)
     ;; don't stretch the last frame during a live resize
@@ -820,7 +820,7 @@
 
     (define/public (present bm [rects #f])
       (cond
-        [metal (send metal present bm (tell #:type _BOOL win inLiveResize))]
+        [metal (send metal present bm (tell #:type _BOOL win inLiveResize) rects)]
         [(and use-iosurface? (present-iosurface bm rects)) (void)]
         [else
          (define img (bitmap->cgimage bm))
@@ -906,6 +906,7 @@
         [else #f]))
 
     (define/public (refresh-layer)
+      (when metal (send metal refresh-layer))
       (when contents
         (define layer (tell view layer))
         (when layer (tellv layer setContents: #:type _pointer contents))))

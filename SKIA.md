@@ -108,10 +108,11 @@ racket/gui (mred/private/*.rkt, wxme)          unchanged
   canvases keep CPU backing bitmaps (programs read and write them), and only
   the part of a canvas inside the dirty rectangle is uploaded. Everything that
   reads a frame's pixels (tests, snapshots, `get-argb-pixels`) is an explicit
-  readback in racket/draw. A partial repaint of a GPU frame is clipped with
-  `call-with-gpu-bitmap-clip` (Ganesh skips ordinary clips around
-  rounded-rectangle fills whose anti-aliasing reaches a pixel outside them,
-  which would accumulate outside the repainted rectangle). **Frame pacing**:
+  readback in racket/draw. A partial repaint of a GPU frame goes through
+  `call-with-gpu-bitmap-clip`, which keeps the 2-pixel ring around the
+  rectangle unchanged (Ganesh skips ordinary clips around rounded-rectangle
+  fills whose anti-aliasing reaches a pixel outside them; repeated repaints of
+  a control would otherwise darken the pixels at its corners). **Frame pacing**:
   Core Animation takes at most one drawable per display refresh, and a blocked
   `nextDrawable` blocks the OS thread, i.e. every Racket thread; so the host
   reports `present-delay` and the render thread sleeps (a Racket sleep) until
@@ -199,6 +200,28 @@ refresh) and `present` copies the GPU frame into its next drawable (with
 the content stays in step with the window); otherwise the view is layer-backed
 and the frame is shown through IOSurfaces as described above. A small application menu (Hide, Quit)
 is installed; the program's menus are in its windows.
+
+### iOS host (GPU)
+
+`host-ios.rkt` runs over racket-mobile's `RacketHost.m`, which owns the
+MTLDevice, command queue, `CAMetalLayer` and `GrDirectContext` (made on a
+helper thread that also warms up Skia's Metal shaders). With GPU window
+surfaces (the default; `PLT_SKIA_GPU=0` or `PLT_SKIA_IOS_PRESENT=cpu` turn
+them off) the host takes that context with `app_gpu_context` (which waits for
+the warm-up, so Racket's thread is then its only user), makes every window's
+frame a GPU surface on it, and composites the shown frames, back to front, on
+the GPU into the drawable (`app_gpu_begin_frame` / `app_gpu_end_frame`; a
+dialog dims what is below it). Frames are paced to the display
+(`app_max_fps`: 60, or 120 on ProMotion). While the app is inactive
+(`app_gpu_paused`) the surfaces do not render (`can-render?`) and retry every
+100 ms, since iOS forbids GPU work in the background. Screen dumps
+(`save-screen`) read the frames back into a CPU image. If no drawable can be
+had repeatedly, presentation falls back to the CPU (frames read back).
+`RacketHost.m` now commits its layer changes in explicit Core Animation
+transactions: the layer used to be configured on the helper thread in an
+implicit transaction that was never committed, and on a first launch after
+install (when the ~2.5 s shader warm-up keeps that thread alive until the
+layer is in the view tree) nothing from the layer reached the screen.
 
 ## Tests
 

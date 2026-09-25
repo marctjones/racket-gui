@@ -17,7 +17,7 @@
                                gpu-flush! gpu-context-abandoned? gpu-purge! gpu-cache-usage
                                gpu-readback-stats
                                wrap-metal-texture render-target-canvas release-render-target read-surface-argb
-                               draw-gpu-bitmap! draw-raster-pixels! clear-canvas! fill-canvas-rect!)])
+                               draw-gpu-bitmap! copy-gpu-bitmap-rects! draw-raster-pixels! clear-canvas! fill-canvas-rect!)])
 
 (provide (protect-out gpu-requested?
                       gpu-sync?
@@ -25,7 +25,7 @@
                       gpu-flush! gpu-context-abandoned? gpu-purge! gpu-cache-usage
                       gpu-readback-stats
                       wrap-metal-texture render-target-canvas release-render-target read-surface-argb
-                      draw-gpu-bitmap! draw-raster-pixels! clear-canvas! fill-canvas-rect!))
+                      draw-gpu-bitmap! copy-gpu-bitmap-rects! draw-raster-pixels! clear-canvas! fill-canvas-rect!))
 
 ;; Allowed by the environment and possible with this racket/draw?
 (define (gpu-requested?)
