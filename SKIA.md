@@ -184,6 +184,7 @@ own event loops can be driven.
 | live-cocoa-test | macOS, `PLT_SKIA_LIVE=1` only: real NSEvents to a visible window (click, typing) |
 | ime-test | composition: marked text drawn at the caret of an editor or text field without changing it, commit inserts, dead keys, cancel; frames consistent |
 | live-ime-test | macOS, `PLT_SKIA_LIVE=1` only: the view's NSTextInputClient (marked text, commit, candidate-window rectangle) and a dead key (Option-e, e -> é) with real key events |
+| live-dnd-test | macOS, `PLT_SKIA_LIVE=1` only: a file dropped on the view (dragging info on a private pasteboard) reaches the canvas's `on-drop-file` |
 | live-resize-test | macOS, `PLT_SKIA_LIVE=1` only: a resize in atomic mode at a retry point (as in AppKit's live-resize loop) lays out, repaints and presents before returning |
 | metrics-harness / metrics-scenarios / guibench | not tests: the performance comparison (see Performance) |
 
@@ -313,7 +314,9 @@ during the later live runs, which the AppKit tests do not need).
 * The frame is a raster bitmap (Skia on the CPU); on macOS its dirty rows are
   copied into an IOSurface, on iOS it is drawn into a Metal drawable (or a
   CGImage). No GPU rendering of the widgets themselves.
-* No drag-and-drop of files, no native file/print dialogs, no OpenGL
+* Files dragged onto a window (macOS: the host's view takes file URLs) go to
+  `on-drop-file` of the window under the drop point or the nearest parent that
+  accepts dropped files (`accept-drop-files`). No native file/print dialogs, no OpenGL
   (`make-gl-bitmap` and `'gl` canvases raise `exn:fail:unsupported`).
 * Printing writes a PDF to the temporary directory (logged on `racket/gui`).
 * Image cursors: macOS makes an NSCursor from the masked image; touch hosts

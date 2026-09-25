@@ -266,6 +266,11 @@
         [(key-down key-up) (dispatch-key e) (update-text-caret)]
         [(text) (clear-marked) (dispatch-text e) (update-text-caret)]
         [(marked) (show-marked e)]
+        [(drop-file)
+         ;; the window under the drop point, or the frame; it passes the file on to its
+         ;; parent unless it accepts dropped files (drag-accept-files)
+         (define wx (or (target-at (hevent-x e) (hevent-y e)) frame))
+         (send wx do-on-drop-file (hevent-text e))]
         [else (void)]))
 
     ;; ------------------------------------------------------------

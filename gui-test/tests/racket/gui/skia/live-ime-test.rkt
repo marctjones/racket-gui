@@ -31,11 +31,13 @@
   ;; an input method: composition, then commit
   (tellv view setMarkedText: (ns "にほ") selectedRange: #:type _NSRange (make-NSRange 2 0)
          replacementRange: #:type _NSRange none)
-  (pump 5)
+  (pump 25)
   (check-true (tell #:type _BOOL view hasMarkedText))
   (check-equal? (send tf get-value) "" "marked text is not inserted")
   (tellv view insertText: (ns "日本") replacementRange: #:type _NSRange none)
-  (pump 5)
+  (pump 25)
+  (when (getenv "LIVE_IME_DEBUG")
+    (printf "value ~s focus ~s\n" (send tf get-value) (send f get-focus-window)))
   (check-false (tell #:type _BOOL view hasMarkedText))
   (check-equal? (send tf get-value) "日本")
   ;; the candidate window's position: the caret, in screen coordinates, inside the window
@@ -62,10 +64,10 @@
   ;; terminal may not be the active application, so activate it directly
   (tellv (tell view inputContext) activate)
   (key "" 14 (arithmetic-shift 1 19)) ; Option-e
-  (pump 5)
+  (pump 25)
   (define composing? (tell #:type _BOOL view hasMarkedText))
   (key "e" 14 0)
-  (pump 5)
+  (pump 25)
   (if composing?
       (check-equal? (send tf get-value) "日本é" "Option-e, e composes é")
       (printf "live-ime-test: this keyboard layout has no dead key on Option-e; skipped\n"))

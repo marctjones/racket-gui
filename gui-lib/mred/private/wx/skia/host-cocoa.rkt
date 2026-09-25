@@ -314,7 +314,7 @@
 (define use-iosurface? (and IOSurfaceCreate
                             (not (equal? (getenv "PLT_SKIA_PRESENT") "cgimage"))
                             (not force-argb?)))
-(import-class NSNumber NSAttributedString NSData)
+(import-class NSNumber NSAttributedString NSData NSURL)
 
 ;; the general pasteboard, or a private one named by PLT_SKIA_PASTEBOARD (tests)
 (define (the-pasteboard)
@@ -618,6 +618,24 @@
       ;; not text (Return, arrows, Delete, Escape ... without a composition): an ordinary key
       (set! key-produced? #t)
       (when current-key-evt (key-event self current-key-evt 'key-down))]
+  ;; files dragged from the Finder (NSDraggingDestination): each file becomes a 'drop-file
+  ;; event at the drop point, which the surface gives to the window under it (on-drop-file)
+  [-a _NSUInteger (draggingEntered: [_id info]) 1] ; NSDragOperationCopy
+  [-a _NSUInteger (draggingUpdated: [_id info]) 1]
+  [-a _BOOL (prepareForDragOperation: [_id info]) #t]
+  [-a _BOOL (performDragOperation: [_id info])
+      (define p (tell #:type _NSPoint self convertPoint: #:type _NSPoint
+                      (tell #:type _NSPoint info draggingLocation) fromView: #f))
+      (define urls (tell (tell info draggingPasteboard)
+                         readObjectsForClasses: (tell NSArray arrayWithObject: (tell NSURL class))
+                         options: #f))
+      (when urls
+        (for ([i (in-range (tell #:type _NSUInteger urls count))])
+          (define u (tell urls objectAtIndex: #:type _NSUInteger i))
+          (when (tell #:type _BOOL u isFileURL)
+            (call-handler self (hevent 'drop-file (NSPoint-x p) (NSPoint-y p) #f null null #f #f
+                                       (tell #:type _NSString u path) 0 0 0 0)))))
+      #t]
   [-a _void (cursorUpdate: [_id e])
       (define win (get-ivar self owner))
       (when win (send win apply-cursor))])
@@ -709,6 +727,7 @@
        (tell (tell RacketSkiaView alloc)
              initWithFrame: #:type _NSRect (make-NSRect (make-NSPoint 0 0) (make-NSSize (max 1 w) (max 1 h))))))
     (set-ivar! view owner this)
+    (tellv view registerForDraggedTypes: (tell NSArray arrayWithObject: #:type _NSString "public.file-url"))
     (tellv view setWantsLayer: #:type _BOOL #t)
     ;; don't stretch the last frame during a live resize
     (tellv view setLayerContentsPlacement: #:type _NSInteger 11) ; NSViewLayerContentsPlacementTopLeft

@@ -4,6 +4,7 @@
 (require "harness.rkt"
          racket/class
          racket/gui/base
+         (only-in mred/private/wx/skia/host hevent)
          rackunit)
 
 (define cmd (if (eq? (system-type) 'macosx) 'meta 'control))
@@ -244,4 +245,27 @@
   (send c set-cursor (make-object cursor% 'cross))
   (skia-mouse w 'mouse-move (+ cx 1) cy)
   (check-equal? (send w get-cursor) 'cross)
+  (send f show #f))
+
+;; ------------------------------------------------------------ dropped files
+(let ()
+  (define got null)
+  (define f (new (class frame% (define/override (on-drop-file p) (set! got (cons (list 'frame p) got))) (super-new))
+                 [label "Drop"] [width 300] [height 200]))
+  (define c (new (class canvas% (define/override (on-drop-file p) (set! got (cons (list 'canvas p) got))) (super-new))
+                 [parent f] [min-height 100]))
+  (define b (new button% [parent f] [label "B"]))
+  (send c accept-drop-files #t)
+  (send f accept-drop-files #t)
+  (send f show #t)
+  (define w (find-skia-window "Drop"))
+  (define (drop a path)
+    (define-values (x y) (client->window a 5 5))
+    (send w inject (hevent 'drop-file x y #f null null #f #f path 0 0 0 0))
+    (pump-events))
+  (drop c "/tmp/a.rkt")
+  (drop b "/tmp/b.rkt")
+  (check-equal? (reverse got) (list (list 'canvas (string->path "/tmp/a.rkt"))
+                                    (list 'frame (string->path "/tmp/b.rkt")))
+                "a drop goes to the window under it, or up to one that accepts files")
   (send f show #f))
