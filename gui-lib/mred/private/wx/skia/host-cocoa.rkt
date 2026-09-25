@@ -25,7 +25,7 @@
 
 (provide host%
          ;; for tests:
-         (protect-out bitmap->cgimage cgimage-argb-at))
+         (protect-out bitmap->cgimage cgimage-argb-at cursor-for))
 
 (import-class NSApplication NSWindow NSView NSEvent NSDate NSScreen NSCursor
               NSPasteboard NSMenu NSMenuItem NSArray NSDictionary NSUserDefaults
@@ -381,7 +381,29 @@
 ;; cursors
 
 (define cursors (make-hasheq))
+(define image-cursors (make-weak-hasheq)) ; bitmap -> NSCursor
 (define (cursor-for sym)
+  (if (vector? sym) (image-cursor-for sym) (standard-cursor-for sym)))
+;; an image cursor: #(bitmap hot-x hot-y), the bitmap at backing scale 1 in points
+(define (image-cursor-for v)
+  (define bm (vector-ref v 0))
+  (or (hash-ref image-cursors bm #f)
+      (let ()
+        (define o (open-output-bytes))
+        (send bm save-file o 'png)
+        (define png (get-output-bytes o))
+        (define c
+          (with-autorelease
+            (define data (tell NSData dataWithBytes: #:type _bytes png length: #:type _NSUInteger (bytes-length png)))
+            (define img (tell (tell NSImage alloc) initWithData: data))
+            (tellv img setSize: #:type _NSSize (make-NSSize (send bm get-width) (send bm get-height)))
+            (define cur (tell (tell NSCursor alloc) initWithImage: img
+                              hotSpot: #:type _NSPoint (make-NSPoint (vector-ref v 1) (vector-ref v 2))))
+            (tellv img release)
+            cur))
+        (hash-set! image-cursors bm c)
+        c)))
+(define (standard-cursor-for sym)
   (or (hash-ref cursors sym #f)
       (let ([c (case sym
                  [(ibeam) (tell NSCursor IBeamCursor)]

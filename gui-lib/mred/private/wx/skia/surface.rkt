@@ -482,10 +482,12 @@
     (define/public (cursor-changed)
       (define wx (or capture-wx hover-wx))
       (define c (and wx (send wx get-effective-cursor)))
+      (define img (and c (send (send c get-driver) get-image)))
       (define sym (or (and c (send (send c get-driver) get-standard))
                       (and wx (send wx get-default-cursor))
                       'arrow))
-      (send host-win set-cursor sym))
+      ;; a symbol, or #(bitmap hot-x hot-y) for an image cursor
+      (send host-win set-cursor (or img sym)))
 
     (set! ready? #t)))
 

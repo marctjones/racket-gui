@@ -316,7 +316,8 @@ during the later live runs, which the AppKit tests do not need).
 * No drag-and-drop of files, no native file/print dialogs, no OpenGL
   (`make-gl-bitmap` and `'gl` canvases raise `exn:fail:unsupported`).
 * Printing writes a PDF to the temporary directory (logged on `racket/gui`).
-* Image cursors show the arrow; only the standard cursor shapes are mapped.
+* Image cursors: macOS makes an NSCursor from the masked image; touch hosts
+  have no cursor.
 * Clipboard: text and images across processes (macOS: PNG, and TIFF for other
   applications; iOS: UIPasteboard PNG); other types (e.g. editor snips) stay
   in-process.

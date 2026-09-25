@@ -61,3 +61,12 @@
     (check-equal? (px 8 8) '(255 200 100 50))
     (check-equal? (px 35 20) '(255 0 200 0))
     (check-equal? (px 1 1) '(255 10 20 30))))
+
+;; image cursors: an NSCursor made from the (masked) image, with its hot spot
+(when (eq? (system-type) 'macosx)
+  (define cursor-for (dynamic-require 'mred/private/wx/skia/host-cocoa 'cursor-for))
+  (define bm (make-bitmap 16 16 #t))
+  (send (send bm make-dc) draw-ellipse 2 2 12 12)
+  (define c (cursor-for (vector bm 3 5)))
+  (check-true (and c #t))
+  (check-eq? (cursor-for (vector bm 3 5)) c "made once per image"))
