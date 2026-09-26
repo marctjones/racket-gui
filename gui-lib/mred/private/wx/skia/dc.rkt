@@ -27,12 +27,21 @@
           transparent?)
 
     (define canvas cnvs)
+    (define gl 'none) ; 'none (not made yet), a gl-context<%>, or #f (not available)
 
     (inherit end-delay set-recording-limit get-clipping-region get-backing-scale)
     (super-new [transparent? transparent?])
 
     ;; Always keep a bitmap (no recording): the surface composites bitmaps.
     (set-recording-limit -1)
+
+    ;; 'gl canvases: an offscreen GL context (see gl.rkt), made on first use
+    (define/override (get-gl-context)
+      (and (send canvas can-gl?)
+           (begin
+             (when (eq? gl 'none)
+               (set! gl (send canvas make-gl-context)))
+             gl)))
 
     (define/override (make-backing-bitmap w h)
       (make-bitmap w h #t #:backing-scale (send canvas get-canvas-backing-scale)))

@@ -7,6 +7,7 @@
          "theme.rkt"
          "window.rkt"
          "frame.rkt"
+         racket/lazy-require
          "../common/handlers.rkt"
          (except-in "../common/default-procs.rkt"
                     special-control-key
@@ -127,10 +128,13 @@
                                 [exact-positive-integer? h])
   (make-bitmap w h #t #:backing-scale (send the-host backing-scale)))
 
-(define (make-gl-bitmap w h c)
-  (raise (exn:fail:unsupported
-          "make-gl-bitmap: OpenGL is not supported by the skia GUI platform"
-          (current-continuation-marks))))
+;; gl.rkt loads OpenGL (CGL, EGL) only when a program uses it
+(lazy-require ["gl.rkt" (make-skia-gl-bitmap)])
+
+(define/top (make-gl-bitmap [exact-positive-integer? w]
+                            [exact-positive-integer? h]
+                            [gl-config% c])
+  (make-skia-gl-bitmap w h c))
 
 (define (play-sound path async?) #f)
 

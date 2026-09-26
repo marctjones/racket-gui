@@ -10,6 +10,7 @@
          "theme.rkt"
          "window.rkt"
          "dc.rkt"
+         racket/lazy-require
          "scrollbar.rkt"
          "panel.rkt"
          "../common/backing-dc.rkt"
@@ -17,6 +18,10 @@
          "../common/event.rkt"
          "../common/queue.rkt"
          "../../lock.rkt")
+
+;; OpenGL is loaded only when a 'gl canvas needs it
+(lazy-require ["gl.rkt" (make-offscreen-gl make-skia-gl-context read-gl-into-bitmap!
+                                           log-gl-unavailable)])
 
 (provide (protect-out canvas%
                       canvas-panel%))
@@ -109,6 +114,11 @@
          [else (void)]))
 
      (define/private (draw-content cdc w h)
+       (if is-gl?
+           (draw-gl-content cdc w h)
+           (draw-backing-content cdc w h)))
+
+     (define/private (draw-backing-content cdc w h)
        (define painted?
          (and dc
               (send dc on-backing-flush
@@ -183,8 +193,59 @@
 
      (define/override (get-content-view) content)
 
-     (define/public (can-gl?) #f)
-     (define/public (sync-gl?) #f)
+     ;; ------------------------------------------------------------
+     ;; OpenGL ('gl style; see gl.rkt): the context draws into an offscreen framebuffer,
+     ;; `swap-buffers` reads it into `gl-bitmap`, which is what the canvas shows
+
+     (define is-gl? (and (not is-combo?) (memq 'gl style) #t))
+     (define/public (can-gl?) is-gl?)
+     (define want-sync-gl? (and is-gl? gl-config (send gl-config get-sync-swap)))
+     (define/public (sync-gl?) want-sync-gl?)
+     (define gl-conf gl-config)
+     (define gl-hires? (and is-gl? gl-config (send gl-config get-hires-mode)))
+     (define gl-bitmap #f)
+     (define gl-paint-queued? #f)
+
+     ;; a gl-context<%>, or #f when OpenGL is not available (the reason is logged)
+     (define/public (make-gl-context)
+       (define off (and is-gl? (make-offscreen-gl gl-conf)))
+       (cond
+         [off (make-skia-gl-context off
+                                    (lambda () (get-gl-client-size))
+                                    (lambda (off) (gl-present off)))]
+         [else
+          (when is-gl? (log-gl-unavailable "'gl canvas"))
+          #f]))
+
+     ;; in the canvas's GL context
+     (define/private (gl-present off)
+       (define xb (box 0))
+       (define yb (box 0))
+       (get-client-size xb yb)
+       (define cw (max 1 (unbox xb)))
+       (define ch (max 1 (unbox yb)))
+       (define scale (if gl-hires? (get-canvas-backing-scale) 1.0))
+       (define bm (let ([bm gl-bitmap])
+                    (if (and bm
+                             (= (send bm get-width) cw)
+                             (= (send bm get-height) ch)
+                             (= (send bm get-backing-scale) scale))
+                        bm
+                        (make-bitmap cw ch #t #:backing-scale scale))))
+       (read-gl-into-bitmap! off bm)
+       (set! gl-bitmap bm)
+       (set! gl-paint-queued? #f)
+       (send content set-needs-display))
+
+     (define/private (draw-gl-content cdc w h)
+       (cond
+         [gl-bitmap (send cdc draw-bitmap gl-bitmap 0 0)]
+         [else
+          ;; nothing swapped yet: the background, and one paint request
+          (fill-rect cdc 0 0 w h (or bg-col (make-object color% "black")))
+          (unless gl-paint-queued?
+            (set! gl-paint-queued? #t)
+            (queue-paint))]))
 
      (super-new
       [parent parent]
@@ -511,7 +572,12 @@
                (inexact->exact (ceiling (* s (unbox yb))))))
 
      (define/public (get-gl-client-size)
-       (get-scaled-client-size))
+       (if (and is-gl? (not gl-hires?))
+           (let ([xb (box 0)]
+                 [yb (box 0)])
+             (get-client-size xb yb)
+             (values (unbox xb) (unbox yb)))
+           (get-scaled-client-size)))
 
      (define/public (is-flipped?) #t)
 

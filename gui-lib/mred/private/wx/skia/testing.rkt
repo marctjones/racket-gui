@@ -21,6 +21,7 @@
          skia-window-size
          pump-events
          skia-click
+         skia-drag
          skia-mouse
          skia-key
          skia-type
@@ -103,6 +104,19 @@
   (send w inject (ev 'mouse-move x y #:mods mods))
   (send w inject (ev 'mouse-down x y #:button button #:mods mods))
   (send w inject (ev 'mouse-up x y #:button button #:mods mods))
+  (pump-events))
+
+;; press at x0, y0, move with the button held to x1, y1 in `steps` moves, release there
+(define (skia-drag w x0 y0 x1 y1 #:button [button 'left] #:steps [steps 8])
+  (send w inject (ev 'mouse-move x0 y0))
+  (send w inject (ev 'mouse-down x0 y0 #:button button #:buttons (list button)))
+  (pump-events 1)
+  (for ([i (in-range 1 (add1 steps))])
+    (define x (+ x0 (* (- x1 x0) (/ i steps))))
+    (define y (+ y0 (* (- y1 y0) (/ i steps))))
+    (send w inject (ev 'mouse-move x y #:buttons (list button)))
+    (pump-events 1))
+  (send w inject (ev 'mouse-up x1 y1 #:button button))
   (pump-events))
 
 ;; a key press (and release): key is a char or a racket key-code symbol
