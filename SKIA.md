@@ -91,6 +91,11 @@ racket/gui (mred/private/*.rkt, wxme)          unchanged
   rectangles (merged when they touch; their bounding box beyond six) and
   repaints only those, each clipped, over the bitmap kept from the previous
   frame. Resizes, activation, theme and focus changes repaint everything.
+  A canvas reports only the part of its backing store drawn since its last
+  flush (`dc.rkt`: the union of the clipping bounds at each drawing operation,
+  everything when an operation had no clip or the backing bitmap is new), so an
+  editor redrawing one line or its caret repaints that, not the whole canvas
+  (`PLT_SKIA_CANVAS_DAMAGE=0` turns this off).
   `PLT_SKIA_FULL_REDRAW=1` turns it off (for comparisons). The host's
   `present` gets the dirty rectangles too: the macOS host shows the frame
   through two alternating IOSurfaces as the layer's contents and copies only
@@ -596,6 +601,107 @@ canvas (the shim's per-call overhead, see racket-skia bench-linux) and costs a
 little more to idle for scrolling, while start-up to first paint is faster and
 DrRacket's typing tail is shorter.
 
+## Optimization round 2: keystroke path, idle, heap (2026-09-25)
+
+Issues #11, #16, #17, #18, #19, #20 (milestones "Opt2 · macOS", "Opt2 · All
+platforms"; racket-skia#14). Only this platform's code changed (DrRacket, the
+samples, the class layer and wxme are untouched).
+
+**Profile of a DrRacket keystroke** (headless, in-process `on-char`, all
+threads sampled, 300 keys, before the changes): the eventspace handler 71%
+(DrRacket/framework/wxme: `on-char` → `insert` 22%, the colorer's
+`match-parens` 14%, the status line's `line-numbers` 10%, the editor's
+`refresh` 19%, `on-paint` mixins of DrRacket tools 7% each), and the skia
+render thread 29%. The render thread's share was the frame: a keystroke
+flushed the definitions canvas's backing store, which marked the whole canvas
+dirty, so each key recomposited 82% of the window (headless 0.34 ms at 1x;
+on the Mac at 2x: render 0.75-0.98 ms + IOSurface copy 0.15-0.22 ms per key).
+Frames per key: 1.0-1.4. The key's own work (wxme, class dispatch) is the
+same on every backend and is not changed here.
+
+**Changes** (each with an environment switch for A/B runs):
+
+* *Canvas damage* (`dc.rkt`, `canvas.rkt`, `PLT_SKIA_CANVAS_DAMAGE=0`): the
+  backing dc records the area drawn since the last flush from the clip of
+  each drawing operation (wxme's `refresh` clips to the lines it redraws; a
+  drawing operation without a clip, a new backing bitmap or an erase makes
+  it the whole canvas). A DrRacket keystroke frame goes from 82% of the
+  window to 0.3% (two rectangles: the line and the status line), the typing
+  app's from 95% to 0.6%. redraw-test checks that such frames equal a full
+  redraw, and that clipped, scaled and unclipped direct drawing is repainted.
+* *Render at the end of the callback* (`surface.rkt`,
+  `PLT_SKIA_INLINE_RENDER=0`): the low-priority event that marks the end of
+  a callback renders and presents right there instead of waking the render
+  thread (no thread hop, no wait for the system to go idle); the render
+  thread waits on a semaphore instead of 2 ms polls. Measured neutral for
+  latency and CPU (within noise); it removes the render thread's polling
+  during long callbacks. Throughput cost: a loop that yields after every
+  small change now gets a frame at each yield (guibench's 30 unsettled
+  resizes on Linux 0.26 → 1.2 ms in total).
+* *IOSurface pending rects* (`host-cocoa.rkt`): the surface not written by a
+  present keeps the other one's rectangles as a list, not their bounding box
+  (a line at the top and the status line at the bottom are two small copies).
+* *Minimized windows* (cocoa, gtk, headless hosts): not rendered or presented
+  while minimized (macOS: also while the application is hidden); exposed and
+  repainted when shown again.
+
+**Before / after, macOS** (M5, Cocoa host, CPU frames, windows not activated;
+3 interleaved runs per configuration, every run a fresh process; before =
+the switches above off; median / p95; load 3-7). In-process input is
+bench-final's `scenarios.rktl`; NSEvents are `metrics-harness.rkt --backends
+skia-cpu-v07,skia-cpu` (medians of per-run percentiles).
+
+| metric (ms) | before | after | native (bench-final) |
+|---|---|---|---|
+| typing, in-process: input→idle | 1.48 / 2.56 | **0.36 / 1.18** | 0.26 |
+| typing, NSEvents: input→idle | 1.5 / 2.6 | **0.5 / 1.4** | 0.28 |
+| typing paced (80 ms/key), NSEvents: input→idle | 4.0 / 7.9 | **1.6 / 3.6** | – |
+| DrRacket keystroke→idle, in-process | 3.44 / 5.14 | **2.30 / 5.5** | 1.81 |
+| DrRacket keystroke→idle, NSEvents | 1.5 / 2.9 | 1.4 / 2.6 | 1.72 |
+| typing frame: render / present p50 | 0.98 / 0.22 | **0.084 / 0.013** | – |
+| DrRacket keystroke frame: render / present p50 | 0.75 / 0.15 | **0.15 / 0.03** | – |
+| scroll (Page Down), in-process: input→idle | 2.56 | 2.57 | 1.58 |
+| guibench: canvas frame / text insert 2000 / 30 settled resizes | 14.7 / 202 / 1260 | 14.5 / 208 / 1130 | 22.2 / 221 / 962 |
+
+**Linux** (GTK host, sway in the skia-krun VM, same method, 3 runs; the Mac
+was loaded, so VM numbers are noisy): typing input→idle 0.53 → **0.34** ms
+(GTK 0.25), DrRacket keystroke→idle 2.24 → **2.01** ms (GTK 1.28), scrolling
+1.10 → 1.00, guibench canvas frame 14.1 → 12.2 (GTK 7.0; see racket-draw's
+SKIA.md: the gap is the Skia CPU raster path and the shim on Linux, not the
+platform), settled resizes 652 → 560 ms (GTK 709).
+
+**Scrolling (#19): not changed.** A plain `text%` in an `editor-canvas%`
+redraws its whole visible area on Page Down, so nothing unchanged is left for
+the platform to blit; DrRacket's canvases scroll with wxme's own
+`scroll-via-copy` (a `copy` of the backing store plus a strip redraw), which
+is an unclipped operation and repaints the canvas. A retained-frame blit
+would need wxme to report the scroll (upstream code); the composite of a
+full canvas is 1.0-1.2 ms at 2x, the rest of the 2.6 ms is wxme's redraw.
+
+**Idle (#18)**, 30 s after settling (`idle-probe.rkt`, process CPU and `top`'s
+idle wake-ups, no `PLT_SKIA_METRICS`):
+
+| window | skia (Cocoa host, not key) | native Cocoa | skia headless, focused |
+|---|---|---|---|
+| editor | 10 ms CPU, 31 Racket thread switches, 0 wake-ups | 59 ms, 688 switches | 19 ms, 262 switches, 0 frames |
+| controls (button, field, gauge) | 9 ms, 0 wake-ups | 123 ms | 12 ms |
+| DrRacket | 36 ms, 0 wake-ups | 219 ms, 1 wake-up/s | 127 ms, 72 frames (caret blink) |
+
+There is no periodic host timer: the Cocoa and GTK pumps block on the OS
+queue, and the render thread only on its semaphore. A focused editor's caret
+blinks every 500 ms (upstream `editor-canvas%`'s `blink-timer%`, stopped when
+the window loses the focus, as natively); each blink frame is now a
+caret-sized repaint. Minimized windows are not rendered (above).
+
+**Heap (#20):** the "+17-20 MB skia platform heap" was `PLT_SKIA_METRICS`
+itself (bench-final ran skia with metrics, native without): the recorder kept
+every surface that presented a frame in a strong hash, so every closed window
+stayed alive. Racket heap after GC for the app scenarios (startup, typing,
+scroll, animation, guibench), one process each: native Cocoa 159.1 MB, skia
+Cocoa host 159.1, skia headless 159.0; with metrics 174.6 before and **154.5**
+after the fix. At load (racket/gui instantiated, nothing shown) skia is
+141.2 MB vs native 138.0 (+3 MB: the draw shim and the platform modules).
+
 ## Status
 
 **M1** (`v0.1.0-wx-skia-m1`): `PLT_GUI_BACKEND=skia racket hello.rkt` shows a
@@ -646,6 +752,16 @@ Run, REPL) were run on it and checked by eye from screenshots (grim) of the
 sway session, at scale 1, 2, 1.5 (compositor) and with
 `PLT_DISPLAY_BACKING_SCALE=1.25`.
 
+**Keystroke path and idle** (`v0.9.0-latency`, Opt2 #11 #16 #17 #18 #20): canvas
+damage, rendering at the end of callbacks, minimized windows not rendered, the
+metrics recorder no longer keeps closed windows. Tests (2026-09-25, macOS
+headless): 303 checks pass on racket/draw's Skia and Cairo backends and 317
+with `PLT_SKIA_GPU=1` (two GPU runs of five had hello-test report the Cairo
+backend, 1/303 with the GPU checks of that worker skipped; not reproduced
+with hello-test alone or in the other three runs; cause not found); Linux GTK host under Wayland: 271 of 272 (the one failure: `plot` is
+not installed in the racket-skia-final image). The live AppKit tests
+(`PLT_SKIA_LIVE=1`) were not run (they take the focus).
+
 ## Limits (current)
 
 * GPU window surfaces exist only for Metal (macOS, iOS). Linux (and the
@@ -679,9 +795,12 @@ sway session, at scale 1, 2, 1.5 (compositor) and with
 * Clipboard: text and images across processes (macOS: PNG, and TIFF for other
   applications; iOS: UIPasteboard PNG); other types (e.g. editor snips) stay
   in-process.
-* Frames render in a Racket thread of their own (so that programs animating
-  inside a callback are seen); a render waits up to 100 ms for a canvas that
-  is drawing into its backing store.
+* Frames render in the low-priority event that ends a callback (in the
+  eventspace's thread), or in a Racket thread of their own when a callback
+  pauses (so that programs animating inside a callback are seen); a render
+  waits up to 100 ms for a canvas that is drawing into its backing store.
+  `PLT_SKIA_INLINE_RENDER=0`: always the render thread. A minimized window
+  (or a hidden application on macOS) is not rendered until it is shown again.
 * The iOS host runs on the simulator under racket-mobile's app runner (not yet
   on a device); UIKit wakes Racket's scheduler through a pipe.
 * No native menu bar on macOS: menus are in the window; the application menu
