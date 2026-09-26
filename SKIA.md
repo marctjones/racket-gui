@@ -390,11 +390,13 @@ The context comes from a **provider**, `PLT_GL_PROVIDER`:
 * Renders at 1 pixel per point and Skia upscales (owner decision, revisit after
   the performance gate); `PLT_GL_SOFTWARE_HIRES=1` renders at the backing scale
   when the gl-config asks for hires mode.
-* Fidelity (racket-gui #24): no stencil buffer (gl-board's piece shadows are
-  drawn over the pieces), no alpha blending (`GL_SRC_ALPHA` factors: the
-  translucent games/doors walls do not show), no multisampling, texture alpha
-  dropped, 16-bit depth, one fixed texture size. Picking (`GL_SELECT`) works:
-  moves are accepted in checkers, gobblet and doors.
+* Fidelity (racket-gui #24, tinygl-racket v0.2.0-racket): blending (all factors and
+  equations; destination alpha is 1), an 8-bit stencil buffer, alpha test, every depth
+  function, color mask, scissor, texture environments with RGBA textures (checkers'
+  DECAL pieces, doors' translucent walls, gl-board's stencil shadows), bilinear
+  magnification, `glLineWidth`. Picking (`GL_SELECT`) works. Still missing: multisampling,
+  mipmaps (level 0 only), fog, line stipple, user clip planes, evaluators, more than one
+  texture unit, 16-bit depth, textures resampled to 256x256 for the tuned path.
 
 ## Tests
 

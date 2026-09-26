@@ -132,8 +132,7 @@
      (probe 0.75 0.85 0 0 255 "blue background")
      (probe 0.25 0.95 255 255 0 "yellow top strip (rows are not flipped)")
      (probe 0.7 0.2 0 255 0 "green where the stencil is 1")
-     (unless (eq? provider 'tinygl) ; TinyGL has no stencil buffer yet
-       (probe 0.58 0.08 0 0 255 "no green where the stencil is 0"))
+     (probe 0.58 0.08 0 0 255 "no green where the stencil is 0")
      (probe 0.7 0.6 255 255 255 "near white square in front (depth test)")
      (probe 0.57 0.47 255 0 255 "far magenta square around it"))
 
