@@ -89,7 +89,7 @@
 
 (define ios-window%
   (class* object% (host-window<%>)
-    (init-field handler host [title ""] [dialog? #f] [w 100] [h 100])
+    (init-field handler host [title ""] [dialog? #f] [w 100] [h 100] [get-es #f])
     (super-new)
     (define shown? #f)
     (define active? #f)
@@ -97,6 +97,7 @@
     (define x 0) (define y 0)
 
     (define/public (get-handler) handler)
+    (define/public (get-eventspace) (and get-es (get-es)))
     (define/public (is-dialog?) dialog?)
     (define/public (get-frame) frame)
     (define/public (get-title) title)
@@ -129,7 +130,9 @@
           [dialog?
            (define dw (max req-w min-w)) (define dh (max req-h min-h))
            (values (min dw (ifloor (/ sw z))) (min dh (ifloor (/ sh z))))]
-          [else (values (ifloor (/ sw z)) (ifloor (/ sh z)))]))
+          ;; a program that DrRacket runs shows in at most `user-window-fraction` of the screen: the rest is DrRacket
+          ;; (App Review 3.3.1(B): the executed program's window is <= 80% of the viewing area, the environment stays visible)
+          [else (values (ifloor (/ sw z)) (ifloor (/ (* sh (send host user-window-fraction this)) z)))]))
       ;; with whole points, the zoom that makes the window fit exactly
       (define nz (if (= z 1.0) 1.0 (exact->inexact (min 1 (/ sw (max nw 1)) (/ sh (max nh 1))))))
       (define nx (if dialog? (max 0 (ifloor (/ (- sw (* nz nw)) 2))) 0))
@@ -224,6 +227,15 @@
     (define lock (make-semaphore 1))
 
     (define/public (get-windows) windows)
+    ;; Programming-environment policy (WP13, racket-mobile #47). The runner's DrRacket calls this with the eventspace of
+    ;; DrRacket's own windows: a frame of any other eventspace (the program DrRacket runs) is laid out in at most `fraction`
+    ;; of the screen height, so the environment (DrRacket's window under it, with its title and status line) stays visible.
+    ;; #f turns the policy off (every other app).
+    (define env-es #f) (define env-fraction 0.78)
+    (define/public (set-programming-environment! es [fraction 0.78]) (set! env-es es) (set! env-fraction fraction))
+    (define/public (user-window-fraction w)
+      (define e (and env-es (send w get-eventspace)))
+      (if (and e (not (eq? e env-es))) env-fraction 1.0))
     ;; An event that is ready once the shown-window list has changed after this call, so that
     ;; a watcher (the app runner's) waits for the change instead of polling the list.
     (define change-sema (make-semaphore))
@@ -603,7 +615,7 @@
                                 #:parent [parent #f]
                                 #:style [style null]
                                 #:eventspace [get-es #f])
-      (new ios-window% [handler handler] [host this] [title (or title "")] [dialog? dialog?] [w w] [h h]))
+      (new ios-window% [handler handler] [host this] [title (or title "")] [dialog? dialog?] [w w] [h h] [get-es get-es]))
 
     (define/public (screen-size all?) (values screen-w screen-h))
     (define/public (screen-origin all?) (values 0 0))
