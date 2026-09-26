@@ -6,6 +6,7 @@
 ;;   app_gpu_*                       the Metal drawable; app_gpu_context: the GrDirectContext,
 ;;                                   on which the windows' frames are GPU surfaces (gpu.rkt)
 ;;   app_show_keyboard, app_clipboard_*, app_stage
+;;   EV_MEMORY                       memory warning / background: collect garbage
 ;; The device has one screen (`single-surface?`): every frame fills it (the
 ;; UIKit view, inside the safe area and above the soft keyboard), dialogs are
 ;; centered over it, and the host composites the shown windows (back to front)
@@ -61,7 +62,7 @@
 
 (define EV_DOWN 1) (define EV_MOVE 2) (define EV_UP 3) (define EV_CHAR 4)
 (define EV_KEY 5) (define EV_WHEEL 6) (define EV_RESIZE 7) (define EV_HOVER 8)
-(define EV_MARKED 11) (define EV_HOME 12)
+(define EV_MARKED 11) (define EV_HOME 12) (define EV_MEMORY 13)
 (define (mods-of m)
   (append (if (positive? (bitwise-and m 1)) '(shift) null)
           (if (positive? (bitwise-and m 2)) '(meta) null)
@@ -524,6 +525,14 @@
                 (deliver win (hevent 'key-down #f #f #f null mods k k #f 0 0 0 now))
                 (deliver win (hevent 'key-up #f #f #f null mods k k #f 0 0 0 now))])))]
         [(= t EV_HOME) (home-handler)]
+        ;; a memory warning (key 0) or the app went to the background (key 1): the shim has
+        ;; freed Skia's GPU cache; a major GC frees the pixels of unreachable bitmaps (they are
+        ;; malloc'd outside the Racket heap and freed by finalization)
+        [(= t EV_MEMORY)
+         (collect-garbage 'major)
+         (app-stage (format "skia host: ~a: major GC done, Racket heap ~a MB"
+                            (if (= 1 (appevent-key ev)) "background" "memory warning")
+                            (quotient (current-memory-use) 1000000)))]
         [(= t EV_MARKED)
          ;; the composition changed: its text and selection come from the shim
          (define-values (p l n) (app-marked-text))
