@@ -100,6 +100,11 @@
               [(eq? b 'all) 'all]
               [(not b) damage]
               [(not damage) b]
+              ;; the common case, an editor drawing a line's pieces under one clip: nothing new
+              [(or (eq? b damage)
+                   (and (<= (vector-ref damage 0) (vector-ref b 0)) (<= (vector-ref damage 1) (vector-ref b 1))
+                        (>= (vector-ref damage 2) (vector-ref b 2)) (>= (vector-ref damage 3) (vector-ref b 3))))
+               damage]
               [else (vector (min (vector-ref damage 0) (vector-ref b 0))
                             (min (vector-ref damage 1) (vector-ref b 1))
                             (max (vector-ref damage 2) (vector-ref b 2))
@@ -113,15 +118,24 @@
         [(not rgn) 'all]
         [(and (eq? cr clip-cr) (eq? rgn clip-rgn) (= gen clip-gen)) clip-bounds]
         [else
+         ;; the clip's extents in user space, mapped to device pixels by the current matrix
+         ;; (read only: changing the context's matrix would drop state cached for it), then
+         ;; to points of the backing store
+         (define-values (ul ut ur ub) (cairo_clip_extents cr))
          (cairo_get_matrix cr saved-m)
-         (cairo_identity_matrix cr)
-         ;; user space = points of the backing store
-         (let ([sc (get-backing-scale)]) (unless (= sc 1) (cairo_scale cr sc sc)))
-         (define-values (l t r b) (cairo_clip_extents cr))
-         (cairo_set_matrix cr saved-m)
+         (define xx (cairo_matrix_t-xx saved-m)) (define yx (cairo_matrix_t-yx saved-m))
+         (define xy (cairo_matrix_t-xy saved-m)) (define yy (cairo_matrix_t-yy saved-m))
+         (define x0 (cairo_matrix_t-x0 saved-m)) (define y0 (cairo_matrix_t-y0 saved-m))
+         (define (dx x y) (+ (* xx x) (* xy y) x0))
+         (define (dy x y) (+ (* yx x) (* yy y) y0))
+         (define sc (get-backing-scale))
+         (define xs (list (dx ul ut) (dx ur ut) (dx ul ub) (dx ur ub)))
+         (define ys (list (dy ul ut) (dy ur ut) (dy ul ub) (dy ur ub)))
+         (define l (/ (apply min xs) sc)) (define r (/ (apply max xs) sc))
+         (define t (/ (apply min ys) sc)) (define b (/ (apply max ys) sc))
          (set! clip-cr cr) (set! clip-rgn rgn) (set! clip-gen gen)
          (set! clip-bounds
-               (and (< l r) (< t b)
+               (and (< ul ur) (< ut ub)
                     ;; one point of slack for rounding at non-integer backing scales
                     (vector (sub1 (->int (floor l))) (sub1 (->int (floor t)))
                             (add1 (->int (ceiling r))) (add1 (->int (ceiling b))))))
