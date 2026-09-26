@@ -21,7 +21,7 @@
 
 ;; OpenGL is loaded only when a 'gl canvas needs it
 (lazy-require ["gl.rkt" (make-offscreen-gl make-skia-gl-context read-gl-into-bitmap!
-                                           log-gl-unavailable)])
+                                           log-gl-unavailable gl-software?)])
 
 (provide (protect-out canvas%
                       canvas-panel%))
@@ -202,7 +202,10 @@
      (define want-sync-gl? (and is-gl? gl-config (send gl-config get-sync-swap)))
      (define/public (sync-gl?) want-sync-gl?)
      (define gl-conf gl-config)
-     (define gl-hires? (and is-gl? gl-config (send gl-config get-hires-mode)))
+     ;; hires: GL pixels at the backing scale, as asked by the config (not with a software
+     ;; provider, which renders at 1x and lets Skia upscale; see gl.rkt)
+     (define gl-hires? (and is-gl? gl-config (send gl-config get-hires-mode)
+                            (not (gl-software?))))
      (define gl-bitmap #f)
      (define gl-paint-queued? #f)
 

@@ -1,24 +1,38 @@
 #lang racket/base
-;; OpenGL for the skia platform: offscreen GL contexts that render into a framebuffer
-;; object (FBO); `swap-buffers` reads the FBO back into a racket/draw bitmap, which the
-;; canvas shows in the window's Skia frame (canvas.rkt draws it like its backing store).
+;; OpenGL for the skia platform: offscreen GL contexts whose frames `swap-buffers` copies
+;; into a racket/draw bitmap, which the canvas shows in the window's Skia frame (canvas.rkt
+;; draws it like its backing store).
 ;;
 ;; A window here is one Skia frame composed by Racket, so there is no native per-canvas
 ;; surface for a GL context to draw into. Instead each 'gl canvas (and each
-;; `make-gl-bitmap` bitmap) owns a GL context made current with no window surface:
+;; `make-gl-bitmap` bitmap) owns an offscreen context from a *provider*, chosen by
+;; PLT_GL_PROVIDER (`system` or `tinygl`; default `system` on macOS and Linux, `tinygl` on
+;; iOS and Android):
+;;
+;; system: the OS's OpenGL, drawing into a framebuffer object (FBO)
 ;;   macOS  CGL (OpenGL.framework: deprecated, still present), legacy 2.1 or 3.2 core profile
 ;;   Linux  EGL on Mesa's surfaceless platform (llvmpipe or a GPU driver), desktop OpenGL
 ;;          API (compatibility profile, or 3.2 core); libGL (glvnd) dispatches sgl's calls to
 ;;          the EGL context that is current
-;;   iOS, Android: no desktop OpenGL (only OpenGL ES, which sgl's fixed-function GL 1.x
-;;          calls do not target): unsupported, `get-gl-context` returns #f and the reason is
-;;          logged (`gl-unavailable-reason`)
-;; Drawing goes to an FBO with an RGBA8 color renderbuffer (multisampled when the gl-config
-;; asks for it) and a depth/stencil renderbuffer; the FBO is bound whenever the context is
-;; made current and follows the canvas size. `swap-buffers` resolves it (blit) into a
-;; single-sample RGB8 renderbuffer (so the frame is opaque, as a native GL view is),
-;; reads it with glReadPixels as BGRA (the byte order of racket/draw's ARGB32 pixels,
-;; Cairo's and Skia's) straight into the bitmap's pixels, and flips the rows.
+;;   iOS, Android: none (only OpenGL ES, which sgl's fixed-function GL 1.x calls do not
+;;          target)
+;; The FBO has an RGBA8 color renderbuffer (multisampled when the gl-config asks for it)
+;; and a depth/stencil renderbuffer; it is bound whenever the context is made current and
+;; follows the canvas size. `swap-buffers` resolves it (blit) into a single-sample RGB8
+;; renderbuffer (so the frame is opaque, as a native GL view is), reads it with
+;; glReadPixels as BGRA (the byte order of racket/draw's ARGB32 pixels, Cairo's and
+;; Skia's) straight into the bitmap's pixels, and flips the rows.
+;;
+;; tinygl: TinyGL (marctjones/tinygl-racket), a software GL 1.x renderer, as the libGL that
+;;   sgl loads (it must be: sgl binds GL by library name, so TinyGL's libGL has to be the
+;;   one sgl finds: in a library search directory on Linux and Android, through the ffi-lib
+;;   redirect on macOS and iOS). Its contexts draw into a memory Z-buffer; `swap-buffers`
+;;   copies it into the bitmap (tglr_read, alpha forced to opaque). It renders at 1 pixel
+;;   per point and Skia upscales (PLT_GL_SOFTWARE_HIRES=1: at the backing scale, when the
+;;   gl-config asks for hires mode). No stencil buffer yet.
+;;
+;; Without a provider, `get-gl-context` returns #f and the reason is logged
+;; (`gl-unavailable-reason`).
 ;;
 ;; Contexts are made current on the calling OS thread, which all Racket threads of a place
 ;; share; `call-as-current` restores the previously current context afterwards (sgl's
@@ -35,6 +49,8 @@
 
 (provide (protect-out gl-supported?
                       gl-unavailable-reason
+                      gl-provider
+                      gl-software?
                       make-offscreen-gl
                       make-skia-gl-context
                       read-gl-into-bitmap!
@@ -52,12 +68,26 @@
     [(eq? (system-type) 'unix) 'egl]
     [else 'none]))
 
+(define provider
+  (let ([env (getenv "PLT_GL_PROVIDER")])
+    (cond
+      [(member env '("system" "tinygl")) (string->symbol env)]
+      [(memq platform '(ios android)) 'tinygl]
+      [else 'system])))
+
+(define (gl-provider) provider)
+;; a software provider renders at 1x unless PLT_GL_SOFTWARE_HIRES=1
+(define (gl-software?)
+  (and (eq? provider 'tinygl)
+       (not (equal? (getenv "PLT_GL_SOFTWARE_HIRES") "1"))))
+
 (define unavailable-reason
-  (case platform
-    [(ios) "iOS has no desktop OpenGL (only OpenGL ES)"]
-    [(android) "Android has no desktop OpenGL (only OpenGL ES)"]
-    [(none) "no OpenGL binding for this OS"]
-    [else #f]))
+  (and (eq? provider 'system)
+       (case platform
+         [(ios) "iOS has no desktop OpenGL (only OpenGL ES); PLT_GL_PROVIDER=tinygl uses TinyGL"]
+         [(android) "Android has no desktop OpenGL (only OpenGL ES); PLT_GL_PROVIDER=tinygl uses TinyGL"]
+         [(none) "no OpenGL binding for this OS"]
+         [else #f])))
 
 (define (fail! why)
   (unless unavailable-reason (set! unavailable-reason why))
@@ -311,13 +341,22 @@
 ;; offscreen contexts
 
 (define (gl-supported?)
-  (and (memq platform '(cgl egl))
-       (case platform
-         [(cgl) (and cgl-lib #t)]
-         [(egl) (and (egl-get-display) #t)])))
+  (case provider
+    [(tinygl) (and (tinygl-lib) #t)]
+    [else
+     (case platform
+       [(cgl) (and cgl-lib #t)]
+       [(egl) (and (egl-get-display) #t)]
+       [else #f])]))
 
-;; conf : gl-config% or #f -> offscreen-gl% or #f (the reason is in `gl-unavailable-reason`)
+;; conf : gl-config% or #f -> an offscreen context (offscreen-gl% or tinygl-gl%), or #f
+;; (the reason is in `gl-unavailable-reason`)
 (define (make-offscreen-gl conf)
+  (case provider
+    [(tinygl) (make-tinygl-offscreen)]
+    [else (make-fbo-offscreen conf)]))
+
+(define (make-fbo-offscreen conf)
   (define c (or conf (new gl-config%)))
   (define share (let ([s (send c get-share-context)])
                   (and s (s . is-a? . skia-gl-context%) (send s get-handle))))
@@ -453,6 +492,79 @@
     (memcpy tmp a stride)
     (memcpy a b stride)
     (memcpy b tmp stride)))
+
+;; ------------------------------------------------------------------------
+;; TinyGL provider
+
+;; the library sgl loads (sgl/gl.rkt's names), which must be TinyGL's
+(define (sgl-gl-lib)
+  (case (system-type)
+    [(windows) (ffi-lib "opengl32")]
+    [(macosx) (ffi-lib "/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libGL")]
+    [else (ffi-lib "libGL" '("1" ""))]))
+
+(define tinygl 'unknown) ; 'unknown, #f, or a vector of the tglr_ functions
+(define (tinygl-lib)
+  (when (eq? tinygl 'unknown)
+    (set! tinygl
+          (with-handlers ([exn:fail? (lambda (e)
+                                       (fail! (format "cannot load the libGL that sgl uses: ~a"
+                                                      (exn-message e))))])
+            (define lib (sgl-gl-lib))
+            (define (f name type) (get-ffi-obj name lib type (lambda () #f)))
+            (define create (f "tglr_create" (_fun _int _int -> _pointer)))
+            (if create
+                (vector create
+                        (f "tglr_destroy" (_fun _pointer -> _void))
+                        (f "tglr_make_current" (_fun _pointer -> _void))
+                        (f "tglr_get_current" (_fun -> _pointer))
+                        (f "tglr_resize" (_fun _pointer _int _int -> _void))
+                        (f "tglr_read" (_fun _pointer _pointer _int _int _int -> _void)))
+                (fail! (string-append
+                        "PLT_GL_PROVIDER=tinygl, but the libGL that sgl loads is not TinyGL"
+                        " (tinygl-racket): put TinyGL's libGL in a library search directory"
+                        " (Linux, Android) or redirect sgl's library (macOS, iOS)"))))))
+  tinygl)
+
+(define (tglr i) (vector-ref (tinygl-lib) i))
+
+(define (make-tinygl-offscreen)
+  (and (tinygl-lib)
+       (let ([ctx ((tglr 0) 1 1)])
+         (if ctx
+             (new tinygl-gl% [ctx ctx])
+             (fail! "tglr_create failed")))))
+
+(define tinygl-gl%
+  (class object%
+    (init-field ctx)
+    (super-new)
+    (define width 1)
+    (define height 1)
+
+    (define/public (get-handle) ctx)
+    (define/public (ok?) #t)
+    (define/public (get-size) (values width height))
+    (define/public (get-samples) 0)
+
+    (define/public (call-as-current thunk w0 h0)
+      (define w (max 1 w0))
+      (define h (max 1 h0))
+      (define prev ((tglr 3)))
+      (dynamic-wind
+       (lambda ()
+         ((tglr 2) ctx)
+         (unless (and (= w width) (= h height))
+           ((tglr 4) ctx w h)
+           (set! width w)
+           (set! height h)))
+       thunk
+       (lambda () ((tglr 2) prev))))
+
+    ;; top row first, already
+    (define/public (read-pixels! ptr stride w h)
+      ((tglr 5) ctx ptr stride w h)
+      (values (min w width) (min h height)))))
 
 ;; ------------------------------------------------------------------------
 ;; gl-context<%> for a canvas or a bitmap
