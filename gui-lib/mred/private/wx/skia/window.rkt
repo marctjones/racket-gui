@@ -261,17 +261,20 @@
       (internal-screen-to-client xb yb))
     (define/public (internal-screen-to-client xb yb)
       (define-values (fx fy) (send (get-wx-window) get-client-screen-origin))
+      (define z (send (get-wx-window) get-screen-zoom))
       (define-values (ox oy) (client-origin-in-root))
-      (set-box! xb (->long (- (unbox xb) fx ox)))
-      (set-box! yb (->long (- (unbox yb) fy oy))))
+      (set-box! xb (->long (- (/ (- (unbox xb) fx) z) ox)))
+      (set-box! yb (->long (- (/ (- (unbox yb) fy) z) oy))))
 
     (define/public (client-to-screen xb yb [flip-y? #t])
       (internal-client-to-screen xb yb))
     (define/public (internal-client-to-screen xb yb [flip-y? #t])
+      ;; a window zoomed out to fit the screen (mobile hosts) shows its points at `z` screen points
       (define-values (fx fy) (send (get-wx-window) get-client-screen-origin))
+      (define z (send (get-wx-window) get-screen-zoom))
       (define-values (ox oy) (client-origin-in-root))
-      (set-box! xb (->long (+ (unbox xb) fx ox)))
-      (set-box! yb (->long (+ (unbox yb) fy oy))))
+      (set-box! xb (->long (+ fx (* z (+ (unbox xb) ox)))))
+      (set-box! yb (->long (+ fy (* z (+ (unbox yb) oy))))))
 
     ;; ------------------------------------------------------------
     ;; drag and drop of files

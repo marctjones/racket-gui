@@ -54,6 +54,11 @@
 (define ios-trace? (and (getenv "PLT_SKIA_IOS_TRACE") #t))
 (define app-max-fps (ffi "app_max_fps" (_fun -> _int) (lambda () 60)))
 
+;; window sizes and positions are exact integers (points)
+(define (ifloor v) (inexact->exact (floor v)))
+;; the smallest zoom for windows larger than the screen (below it, they are clipped)
+(define min-zoom 0.4)
+
 (define EV_DOWN 1) (define EV_MOVE 2) (define EV_UP 3) (define EV_CHAR 4)
 (define EV_KEY 5) (define EV_WHEEL 6) (define EV_RESIZE 7) (define EV_HOVER 8)
 (define EV_MARKED 11) (define EV_HOME 12)
@@ -92,22 +97,50 @@
     (define/public (is-dialog?) dialog?)
     (define/public (get-frame) frame)
     (define/public (get-title) title)
+    ;; Windows whose minimum size (the content's: fixed-size game boards, wide dialogs) is
+    ;; larger than the screen are zoomed out to fit instead of being clipped: the window gets
+    ;; a logical size that holds its content and a smaller backing scale (host scale * zoom),
+    ;; so its frame is rendered, crisply, at the pixel size it occupies on the screen; input
+    ;; is mapped back by the host (screen points / zoom).
+    (define req-w w) (define req-h h)  ; the size the program asked for
+    (define min-w 1) (define min-h 1)
+    (define zoom 1.0)
+    (define zoom-sw #f)  ; the screen width the zoom was chosen for
+    (define/public (get-zoom) zoom)
+    ;; the size on the screen, in screen points
+    (define/public (get-screen-size) (values (* zoom w) (* zoom h)))
     (define/public (fit-screen!)
       ;; frames fill the screen; dialogs keep their size (at most the screen), centered
       (define-values (sw sh) (send host screen-size #t))
-      (cond
-        [dialog?
-         (define nw (min w sw)) (define nh (min h sh))
-         (define nx (max 0 (quotient (- sw nw) 2)))
-         (define ny (max 0 (quotient (- sh nh) 3)))
-         (set! x nx) (set! y ny)
-         (unless (and (= nw w) (= nh h))
-           (set! w nw) (set! h nh)
-           (notify 'resize))]
-        [else
-         (unless (and (= w sw) (= h sh) (= x 0) (= y 0))
-           (set! x 0) (set! y 0) (set! w sw) (set! h sh)
-           (notify 'resize))]))
+      ;; only the width decides: a window taller than the screen (above the soft keyboard, say)
+      ;; stays clipped as before, and zooming out for the keyboard would be worse
+      (define z0 (let ([z (min 1.0 (/ sw (max 1 min-w)))])
+                   (if (< z 1.0) (max min-zoom z) 1.0)))
+      ;; Some programs size their content from the backing scale (bitmaps in device pixels):
+      ;; their minimum grows as the zoom shrinks. So a window is zoomed out once per screen
+      ;; width; later minimums may zoom it back in, not further out.
+      (define z (if (and (< zoom 1.0) (eqv? sw zoom-sw)) (max z0 zoom) z0))
+      (set! zoom-sw sw)
+      (define-values (nw nh)
+        (cond
+          [dialog?
+           (define dw (max req-w min-w)) (define dh (max req-h min-h))
+           (values (min dw (ifloor (/ sw z))) (min dh (ifloor (/ sh z))))]
+          [else (values (ifloor (/ sw z)) (ifloor (/ sh z)))]))
+      ;; with whole points, the zoom that makes the window fit exactly
+      (define nz (if (= z 1.0) 1.0 (exact->inexact (min 1 (/ sw (max nw 1)) (/ sh (max nh 1))))))
+      (define nx (if dialog? (max 0 (ifloor (/ (- sw (* nz nw)) 2))) 0))
+      (define ny (if dialog? (max 0 (ifloor (/ (- sh (* nz nh)) 3))) 0))
+      (set! x nx) (set! y ny)
+      (define zoomed? (not (= nz zoom)))
+      (set! zoom nz)
+      (unless (and (= nw w) (= nh h) (not zoomed?))
+        (set! w nw) (set! h nh)
+        (notify 'resize))
+      (when zoomed?
+        (send host stage! (format "window ~s zoomed to ~a: minimum ~ax~a, size ~ax~a, screen ~ax~a"
+                                  title (/ (round (* 100 nz)) 100.0) min-w min-h nw nh sw sh))
+        (notify 'scale)))
 
     (define/public (notify kind)
       (handler (hevent kind 0 0 #f null null #f #f #f 0 0 0 (current-milliseconds))))
@@ -118,18 +151,19 @@
         (when on? (fit-screen!))
         ;; a hidden window's frame is not presented again (its program, and the memory
         ;; behind the bitmap, may be gone: an app's custodian shut down)
-        (unless on? (set! frame #f))
+        (unless on? (set! frame #f) (set! zoom-sw #f))
         (send host note-window this on?)
         (when on? (notify 'expose))))
     (define/public (is-shown?) shown?)
     (define/public (set-title s) (set! title s))
     (define/public (set-client-size nw nh)
+      (set! req-w nw) (set! req-h nh)
       (set! w nw) (set! h nh)
       (fit-screen!))
     (define/public (get-client-size) (values w h))
     (define/public (set-position nx ny) (void))
     (define/public (get-position) (values x y))
-    (define/public (get-backing-scale) (send host backing-scale))
+    (define/public (get-backing-scale) (* zoom (send host backing-scale)))
     ;; the frame: a GPU surface on the host's context when frames are on the GPU
     (define/public (make-frame-bitmap fw fh s) (send host make-frame-bitmap fw fh s))
     ;; in the background, iOS forbids GPU work: the surface waits (and keeps what is dirty)
@@ -146,7 +180,11 @@
         (set! active? on?)
         (notify (if on? 'activate 'deactivate))))
     (define/public (is-active?) active?)
-    (define/public (set-min-size mw mh) (void))
+    (define/public (set-min-size mw mh)
+      ;; (1 x 1 is reported transiently while a frame's content is rebuilt)
+      (unless (or (and (= mw min-w) (= mh min-h)) (and (<= mw 1) (<= mh 1)))
+        (set! min-w mw) (set! min-h mh)
+        (when shown? (fit-screen!))))
     (define/public (set-max-size mw mh) (void))
     (define/public (set-cursor c) (void))
     ;; opacity (dialog animations) and input being ignored while a window fades out
@@ -326,7 +364,7 @@
                (send dc set-pen (make-pen #:style 'transparent))
                (send dc draw-rectangle 0 0 screen-w screen-h))
              (send dc set-alpha a)
-             (send dc draw-bitmap f x y)
+             (draw-frame dc win f x y)
              (send dc set-alpha 1.0))
            screen-bm]))
       (set! last-frame bm)
@@ -408,7 +446,7 @@
           (send dc set-pen (make-pen #:style 'transparent))
           (send dc draw-rectangle 0 0 screen-w screen-h))
         (send dc set-alpha a)
-        (send dc draw-bitmap (send win get-frame) x y)
+        (draw-frame dc win (send win get-frame) x y)
         (send dc set-alpha 1.0))
       bm)
 
@@ -418,7 +456,7 @@
     (define/private (window-at px py)
       (for/first ([win (in-list (input-windows))]
                   #:when (let-values ([(x y) (send win get-position)]
-                                      [(w h) (send win get-client-size)])
+                                      [(w h) (send win get-screen-size)])
                            (and (<= x px (+ x w)) (<= y py (+ y h)))))
         win))
 
@@ -437,7 +475,8 @@
       (define (mouse kind win button buttons clicks)
         (when win
           (define-values (x y) (send win get-position))
-          (deliver win (hevent kind (- px x) (- py y) button buttons
+          (define z (send win get-zoom))
+          (deliver win (hevent kind (/ (- px x) z) (/ (- py y) z) button buttons
                                mods #f #f #f 0 0 clicks now))))
       (cond
         [(= t EV_RESIZE)
@@ -466,7 +505,8 @@
          (define win (window-at px py))
          (when win
            (define-values (x y) (send win get-position))
-           (deliver win (hevent 'wheel (- px x) (- py y) #f null mods #f #f #f
+           (define z (send win get-zoom))
+           (deliver win (hevent 'wheel (/ (- px x) z) (/ (- py y) z) #f null mods #f #f #f
                                 (appevent-dx ev) (appevent-dy ev) 0 now)))]
         [(or (= t EV_CHAR) (= t EV_KEY))
          (define win (let ([l (input-windows)]) (and (pair? l) (car l))))
@@ -566,9 +606,22 @@
     ;; where the text caret is (window points of the front window), for the input method's candidates
     (define/public (set-text-caret win x y w h)
       (define-values (wx wy) (if win (send win get-position) (values 0 0)))
-      (app-set-caret (exact->inexact (+ wx x)) (exact->inexact (+ wy y)) (exact->inexact w) (exact->inexact h)))
+      (define z (if win (send win get-zoom) 1.0))
+      (app-set-caret (exact->inexact (+ wx (* z x))) (exact->inexact (+ wy (* z y)))
+                     (exact->inexact (* z w)) (exact->inexact (* z h))))
     (define/public (wake!) (void))
     (define/public (stage! s) (app-stage s))))
+
+;; a window's frame into the screen image at its place; a zoomed-out window's frame already
+;; has the pixel size it takes on the screen (its backing scale is the screen's * zoom)
+(define (draw-frame dc win f x y)
+  (define z (send win get-zoom))
+  (cond
+    [(= z 1.0) (send dc draw-bitmap f x y)]
+    [else
+     (send dc set-scale z z)
+     (send dc draw-bitmap f (/ x z) (/ y z))
+     (send dc set-scale 1.0 1.0)]))
 
 ;; ------------------------------------------------------------
 ;; The GPU path draws the frame as an image into the drawable's canvas (racket/draw's

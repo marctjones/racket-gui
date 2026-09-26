@@ -114,6 +114,9 @@
 
     (define/public (get-client-screen-origin)
       (send host-win get-position))
+    ;; screen points per window point: < 1 when a mobile host zoomed the window out to fit
+    (define/public (get-screen-zoom)
+      (if (object-method-arity-includes? host-win 'get-zoom 0) (send host-win get-zoom) 1.0))
 
     (define/override (set-size x y w h)
       (unless (and (or (not x) (equal? x -1)) (or (not y) (equal? y -1)))
