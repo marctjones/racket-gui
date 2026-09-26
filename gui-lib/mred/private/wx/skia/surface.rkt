@@ -54,6 +54,7 @@
     (define host-frame? (object-method-arity-includes? host-win 'make-frame-bitmap 3))
     (define host-can-render? (object-method-arity-includes? host-win 'can-render? 0))
     (define host-paced? (object-method-arity-includes? host-win 'present-delay 0))
+    (define host-showing? (object-method-arity-includes? host-win 'showing-content? 0))
     (define last-render-ms 0.0)
 
     (when (object-method-arity-includes? host-win 'set-owner! 1)
@@ -102,8 +103,32 @@
         (when (and (eq? (current-thread) (eventspace-handler-thread e))
                    (not (eventspace-shutdown? e)))
           (set! deferred? #t)
-          (queue-event e (lambda () (set! deferred? #f)) 'lo))))
+          (queue-event e (lambda () (callback-ended!)) 'lo))))
     (define/public (get-deferred?) deferred?)
+
+    ;; The low-priority event after a callback that changed the window (the eventspace has
+    ;; nothing more urgent to do). The frame is rendered and presented right here, in the
+    ;; eventspace's thread, instead of waking the render thread: that saves a thread switch
+    ;; and the render thread's wait for the system to go idle, i.e. a keystroke's frame is
+    ;; on its way to the screen as soon as the key's callbacks are done. Not when a canvas
+    ;; is in the middle of drawing (busy), and not with frame pacing (the render thread
+    ;; waits for the display). PLT_SKIA_INLINE_RENDER=0 turns this off.
+    (define/private (callback-ended!)
+      (set! deferred? #f)
+      (cond
+        [(and inline-render?
+              render-pending?
+              (zero? busy)
+              (not frozen?)
+              (not (and host-paced? ((send host-win present-delay) . > . last-render-ms)))
+              (semaphore-try-wait? render-sema))
+         (set! render-pending? #f)
+         (render/report)]
+        [else (semaphore-post wake-sema)]))
+
+    ;; posted when something the render thread may be waiting for happened: the end of a
+    ;; callback, the end of a canvas's drawing
+    (define wake-sema (make-semaphore 0))
 
     (define/public (invalidate)
       ;; any thread, maybe atomic
@@ -124,20 +149,37 @@
     (define full-only? (and (getenv "PLT_SKIA_FULL_REDRAW") #t))
 
     (define/public (begin-busy) (set! busy (add1 busy)))
-    (define/public (end-busy) (set! busy (max 0 (sub1 busy))))
+    (define/public (end-busy)
+      (set! busy (max 0 (sub1 busy)))
+      (when (zero? busy) (semaphore-post wake-sema)))
+
+    (define/private (render/report)
+      (with-handlers ([exn:fail? (lambda (e)
+                                   ((error-display-handler)
+                                    (format "error while rendering a window: ~a" (exn-message e))
+                                    e))])
+        (render-now)))
 
     (define render-thread
       (thread
        (lambda ()
          (let loop ()
            (semaphore-wait render-sema)
+           ;; wake-ups from before this frame was requested are stale
+           (let drain () (when (semaphore-try-wait? wake-sema) (drain)))
            (let wait ([start (current-inexact-milliseconds)])
-             (when ((- (current-inexact-milliseconds) start) . < . BUSY-WAIT-MSEC)
+             (define left (- BUSY-WAIT-MSEC (- (current-inexact-milliseconds) start)))
+             (when (left . > . 0)
                (cond
                  ;; a canvas is drawing into its backing store: wait for it
-                 [(positive? busy) (sleep 0.002) (wait start)]
-                 ;; a callback is running: wait for its end, or for it to pause
-                 [(and deferred? (not (sync/timeout 0.002 (system-idle-evt)))) (wait start)]
+                 [(positive? busy)
+                  (sync/timeout (/ left 1000.0) wake-sema)
+                  (wait start)]
+                 ;; a callback is running: wait for its end, or for it to pause (the
+                 ;; system goes idle)
+                 [deferred?
+                  (unless (eq? 'idle (sync/timeout (/ left 1000.0) wake-sema idle-evt))
+                    (wait start))]
                  [else (void)])))
            ;; frame pacing: a host that shows at most one frame per display refresh (Metal)
            ;; says how long to wait; waiting here, before rendering, keeps frames fresh
@@ -146,11 +188,7 @@
              (define d (- (send host-win present-delay) last-render-ms))
              (when (d . > . 0.0) (sleep (/ d 1000.0))))
            (set! render-pending? #f)
-           (with-handlers ([exn:fail? (lambda (e)
-                                        ((error-display-handler)
-                                         (format "error while rendering a window: ~a" (exn-message e))
-                                         e))])
-             (render-now))
+           (render/report)
            (loop)))))
 
     (define/public (get-render-count) render-count)
@@ -184,7 +222,12 @@
     (define/private (do-render)
       (when (and host-can-render? (pair-or-all? dirty) (not (send host-win can-render?)))
         (retry-render-later!))
-      (when (and (pair-or-all? dirty) (not frozen?) (send host-win is-shown?)
+      ;; a minimized window (hidden application): keep what is dirty; the host exposes the
+      ;; window when it is shown again
+      (define hidden? (and host-showing? (pair-or-all? dirty)
+                           (not (send host-win showing-content?))
+                           (begin (send host-win render-skipped!) #t)))
+      (when (and (pair-or-all? dirty) (not frozen?) (not hidden?) (send host-win is-shown?)
                  (or (not host-can-render?) (send host-win can-render?)))
         (define region (begin (start-atomic) (begin0 dirty (set! dirty null) (end-atomic))))
         (define t-start (metrics-now))
@@ -239,7 +282,8 @@
           (metrics-frame! this (send host-win get-title) t-start t-render (metrics-now) w h
                           (/ (for/sum ([r (in-list rects)])
                                (* (- (vector-ref r 2) (vector-ref r 0)) (- (vector-ref r 3) (vector-ref r 1))))
-                             (* 1.0 pw ph))))))
+                             (* 1.0 pw ph))
+                          (length rects)))))
 
     ;; ------------------------------------------------------------
     ;; host events
@@ -299,6 +343,7 @@
                          (lambda ()
                            (let loop () (when (yield/no-sync) (loop)))
                            (set! deferred? #f)
+                           (semaphore-post wake-sema)
                            (render-now))
                          (void)))
 
@@ -573,6 +618,8 @@
           [else (loop (cdr l) yes (cons (car l) no))])))
 (define trace? (and (getenv "PLT_SKIA_TRACE") #t))
 (define BUSY-WAIT-MSEC 100)
+(define inline-render? (not (equal? (getenv "PLT_SKIA_INLINE_RENDER") "0")))
+(define idle-evt (wrap-evt (system-idle-evt) (lambda (_) 'idle)))
 
 ;; A control whose drawing fails must not take the window down with it:
 ;; report the error (once per view) and keep rendering the others.

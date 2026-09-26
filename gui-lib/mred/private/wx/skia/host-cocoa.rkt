@@ -364,6 +364,22 @@
 (define (rect-union a b)
   (vector (min (vector-ref a 0) (vector-ref b 0)) (min (vector-ref a 1) (vector-ref b 1))
           (max (vector-ref a 2) (vector-ref b 2)) (max (vector-ref a 3) (vector-ref b 3))))
+(define (rects-touch? a b)
+  (and (<= (vector-ref a 0) (vector-ref b 2)) (<= (vector-ref b 0) (vector-ref a 2))
+       (<= (vector-ref a 1) (vector-ref b 3)) (<= (vector-ref b 1) (vector-ref a 3))))
+;; the rectangles of `rs` added to the list `into`: one that touches another is merged into
+;; it; beyond 8 rectangles, their bounding box
+(define (merge-rects into rs)
+  (define l
+    (for/fold ([l into]) ([r (in-list rs)])
+      (let loop ([r r] [l l] [kept null])
+        (cond
+          [(null? l) (cons r kept)]
+          [(rects-touch? r (car l)) (loop (rect-union r (car l)) (append kept (cdr l)) null)]
+          [else (loop r (cdr l) (cons (car l) kept))]))))
+  (if ((length l) . > . 8)
+      (list (for/fold ([u (car l)]) ([r (in-list (cdr l))]) (rect-union u r)))
+      l))
 
 ;; draws a CGImage into a one-pixel ARGB context: (list a r g b) at device pixel x, y
 (define-cg CGBitmapContextCreate (_fun _pointer _size _size _size _size _pointer _uint32 -> _pointer))
@@ -677,7 +693,11 @@
       (when win (send win set-active! #f) (send win notify 'deactivate))]
   [-a _void (windowDidChangeBackingProperties: [_id n])
       (define win (get-ivar self owner))
-      (when win (send win notify 'scale))])
+      (when win (send win notify 'scale))]
+  ;; deminiaturized, the application unhidden (or just covered/uncovered)
+  [-a _void (windowDidChangeOcclusionState: [_id n])
+      (define win (get-ivar self owner))
+      (when win (send win visibility-changed))])
 
 (define NSTrackingMouseEnteredAndExited #x01)
 (define NSTrackingMouseMoved #x02)
@@ -855,7 +875,7 @@
              (for ([b (in-vector ios-bufs)]) (CFRelease (vector-ref b 0))))
            (define a (make-iosurface pw ph))
            (define b (make-iosurface pw ph))
-           (set! ios-bufs (and a b (vector (vector a all) (vector b all))))
+           (set! ios-bufs (and a b (vector (vector a (list all)) (vector b (list all)))))
            (set! ios-w pw) (set! ios-h ph))
          (and
           ios-bufs
@@ -871,12 +891,13 @@
             (define back-i (- 1 ios-front))
             (define back (vector-ref ios-bufs back-i))
             (define front (vector-ref ios-bufs ios-front))
-            ;; the back surface also lacks what went to the front one since it was last written
-            (define to-copy (if (vector-ref back 1) (cons (vector-ref back 1) dev-rects) dev-rects))
+            ;; the back surface also lacks what went to the front one since it was last written;
+            ;; kept as separate rectangles (a keystroke's editor line and a status-bar canvas far
+            ;; below it must not become one full-height copy on the next present)
+            (define to-copy (merge-rects (vector-ref back 1) dev-rects))
             (copy-rects-to-iosurface! (vector-ref back 0) src stride pw ph to-copy)
-            (vector-set! back 1 #f)
-            (vector-set! front 1 (for/fold ([u (vector-ref front 1)]) ([r (in-list dev-rects)])
-                                   (if u (rect-union u r) r)))
+            (vector-set! back 1 null)
+            (vector-set! front 1 (merge-rects (vector-ref front 1) dev-rects))
             (set! ios-front back-i)
             (atomically
              (with-autorelease
@@ -957,6 +978,18 @@
         (tellv win zoom: #f)))
     (define/public (is-minimized?) (tell #:type _BOOL win isMiniaturized))
     (define/public (is-maximized?) (tell #:type _BOOL win isZoomed))
+    ;; Nothing of a minimized window or of a hidden application is on screen: the surface
+    ;; does not render or present (it keeps what is dirty), and the window is exposed again
+    ;; when it comes back. A window that is merely covered keeps rendering (the harnesses
+    ;; and tests present into windows other applications may cover).
+    (define render-skipped? #f)
+    (define/public (showing-content?)
+      (not (or (tell #:type _BOOL win isMiniaturized) (tell #:type _BOOL app isHidden))))
+    (define/public (render-skipped!) (set! render-skipped? #t))
+    (define/public (visibility-changed)
+      (when (and render-skipped? (showing-content?))
+        (set! render-skipped? #f)
+        (notify 'expose)))
     (define/public (fullscreen on?)
       (unless (eq? (and on? #t) (is-fullscreen?))
         (tellv win toggleFullScreen: #f)))

@@ -213,7 +213,7 @@
 
 ;; A frame of window `win` (any eq?-comparable key) was rendered and presented:
 ;; render-start, render-end and present-end are values of (current-inexact-monotonic-milliseconds)
-(define (metrics-frame! win title render-start render-end present-end w h [area 1.0])
+(define (metrics-frame! win title render-start render-end present-end w h [area 1.0] [rects 1])
   (when metrics-on?
     (define rs (- render-start t0))
     (define pe (- present-end t0))
@@ -222,7 +222,7 @@
     (define total (- present-end render-start))
     (emit! 'ev "frame" 't rs 'win (eq-hash-code win) 'title title 'w w 'h h
            'render_ms (- render-end render-start) 'present_ms (- present-end render-end)
-           'frame_ms total 'area area
+           'frame_ms total 'area area 'rects rects
            'since_prev_ms (and prev (- pe prev))
            'late_16 (> total 16.7) 'late_8 (> total 8.3))
     (when first-frame?

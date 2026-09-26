@@ -22,6 +22,8 @@
                       canvas-panel%))
 
 (define COMBO-W 24)
+;; PLT_SKIA_CANVAS_DAMAGE=0: a canvas change repaints the whole canvas (for comparisons)
+(define canvas-damage? (not (equal? (getenv "PLT_SKIA_CANVAS_DAMAGE") "0")))
 
 (define canvas%
   (canvas-mixin
@@ -146,6 +148,7 @@
            (begin (queue-paint) #f)))
 
      (define/public (do-canvas-backing-flush ctx)
+       (when dc (send dc take-damage!))
        (send content set-needs-display))
 
      (define/public (schedule-periodic-backing-flush)
@@ -164,7 +167,16 @@
 
      (define/public (queue-backing-flush)
        ;; called atomically (not expecting exceptions)
-       (send content set-needs-display))
+       ;; repaint only what was drawn since the last flush (dc.rkt's damage): an editor
+       ;; that redraws one line or its caret does not recomposite the whole canvas
+       (define d (if (and dc canvas-damage?) (send dc take-damage!) 'all))
+       (cond
+         [(vector? d)
+          (send content set-needs-display
+                (vector-ref d 0) (vector-ref d 1)
+                (- (vector-ref d 2) (vector-ref d 0)) (- (vector-ref d 3) (vector-ref d 1)))]
+         [d (send content set-needs-display)]
+         [else (void)]))
 
      (define/public (worthwhile-to-paint?)
        (is-shown-to-root?))

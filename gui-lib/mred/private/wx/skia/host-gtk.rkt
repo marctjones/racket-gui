@@ -620,6 +620,11 @@
     (define/public (maximize on?)
       (atomically (if on? (gtk_window_maximize win) (gtk_window_unmaximize win))))
     (define/public (is-minimized?) (positive? (bitwise-and win-state GDK_WINDOW_STATE_ICONIFIED)))
+    ;; a minimized window shows nothing: the surface neither renders nor presents it (it keeps
+    ;; what is dirty), and the window is exposed again when it is restored
+    (define render-skipped? #f)
+    (define/public (showing-content?) (not (is-minimized?)))
+    (define/public (render-skipped!) (set! render-skipped? #t))
     (define/public (is-maximized?) (positive? (bitwise-and win-state GDK_WINDOW_STATE_MAXIMIZED)))
     (define/public (fullscreen on?)
       (atomically (if on? (gtk_window_fullscreen win) (gtk_window_unfullscreen win))))
@@ -647,6 +652,9 @@
     (define/public (on-scale-change) (notify 'scale))
     (define/public (on-window-state e)
       (set! win-state (GdkEventWindowState-new_window_state e))
+      (when (and render-skipped? (not (is-minimized?)))
+        (set! render-skipped? #f)
+        (notify 'expose))
       (unless (zero? (bitwise-and (GdkEventWindowState-changed_mask e)
                                   (bitwise-ior GDK_WINDOW_STATE_MAXIMIZED GDK_WINDOW_STATE_FULLSCREEN)))
         (notify 'move)))
