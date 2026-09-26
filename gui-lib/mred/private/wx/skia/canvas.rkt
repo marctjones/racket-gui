@@ -23,6 +23,9 @@
 (lazy-require ["gl.rkt" (make-offscreen-gl make-skia-gl-context read-gl-into-bitmap!
                                            log-gl-unavailable gl-software?)])
 
+;; likewise WebGPU ('webgpu canvases; see webgpu.rkt)
+(lazy-require ["webgpu.rkt" (make-canvas-webgpu-context copy-rows-into-bitmap! log-webgpu-unavailable)])
+
 (provide (protect-out canvas%
                       canvas-panel%))
 
@@ -114,9 +117,10 @@
          [else (void)]))
 
      (define/private (draw-content cdc w h)
-       (if is-gl?
-           (draw-gl-content cdc w h)
-           (draw-backing-content cdc w h)))
+       (cond
+         [is-gl? (draw-gl-content cdc w h)]
+         [is-wgpu? (draw-wgpu-content cdc w h)]
+         [else (draw-backing-content cdc w h)]))
 
      (define/private (draw-backing-content cdc w h)
        (define painted?
@@ -239,6 +243,52 @@
        (set! gl-bitmap bm)
        (set! gl-paint-queued? #f)
        (send content set-needs-display))
+
+     ;; ------------------------------------------------------------
+     ;; WebGPU ('webgpu style; see webgpu.rkt and the racket-webgpu package): the context renders into a
+     ;; BGRA texture at the canvas size; presenting reads it into `wgpu-bitmap`, which is what the canvas shows
+
+     (define is-wgpu? (and (not is-combo?) (not is-gl?) (memq 'webgpu style) #t))
+     (define/public (can-webgpu?) is-wgpu?)
+     (define wgpu-bitmap #f)
+     (define wgpu-paint-queued? #f)
+     (define wgpu-ctx 'none)
+
+     ;; a webgpu-context%, or #f when WebGPU is not available (the reason is logged)
+     (define/public (make-webgpu-context)
+       (when (eq? wgpu-ctx 'none)
+         (set! wgpu-ctx
+               (and is-wgpu?
+                    (make-canvas-webgpu-context (lambda () (get-scaled-client-size))
+                                                (lambda (p stride w h) (wgpu-present p stride w h))))))
+       wgpu-ctx)
+
+     (define/private (wgpu-present p stride w h)
+       (define bm (let ([bm wgpu-bitmap])
+                    (if (and bm (= (send bm get-width) w) (= (send bm get-height) h))
+                        bm
+                        (make-bitmap w h #t #:backing-scale 1.0))))
+       (copy-rows-into-bitmap! p stride w h bm)
+       (set! wgpu-bitmap bm)
+       (set! wgpu-paint-queued? #f)
+       (send content set-needs-display))
+
+     (define/private (draw-wgpu-content cdc w h)
+       (cond
+         [wgpu-bitmap
+          ;; the bitmap is at the backing size; scale it to the canvas (1:1 unless hires)
+          (define s (get-canvas-backing-scale))
+          (if (= s 1.0)
+              (send cdc draw-bitmap wgpu-bitmap 0 0)
+              (let ([m (send cdc get-transformation)])
+                (send cdc scale (/ 1.0 s) (/ 1.0 s))
+                (send cdc draw-bitmap wgpu-bitmap 0 0)
+                (send cdc set-transformation m)))]
+         [else
+          (fill-rect cdc 0 0 w h (or bg-col (make-object color% "black")))
+          (unless wgpu-paint-queued?
+            (set! wgpu-paint-queued? #t)
+            (queue-paint))]))
 
      (define/private (draw-gl-content cdc w h)
        (cond

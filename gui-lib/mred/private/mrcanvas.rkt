@@ -115,12 +115,16 @@
              get-canvas-background)
     (let ([cwho '(constructor canvas)])
       (check-container-parent cwho parent)
-      (check-style cwho #f '(border hscroll vscroll gl deleted control-border combo no-autoclear 
+      (check-style cwho #f '(border hscroll vscroll gl webgpu deleted control-border combo no-autoclear 
                                     transparent resize-corner no-focus)
                    style)
       (check-callback cwho paint-callback)
       (check-label-string/false cwho label))
     (define/public (on-scroll e) (send wx do-on-scroll e))
+    ;; 'webgpu canvases (skia platform): a webgpu-context% from the racket-webgpu package, or #f
+    (define/public (get-webgpu-context)
+      (and (object-method-arity-includes? wx 'make-webgpu-context 0)
+           (send wx make-webgpu-context)))
     (define/public (swap-gl-buffers)
       (let ([ctx (send (send wx get-dc) get-gl-context)])
         (when ctx

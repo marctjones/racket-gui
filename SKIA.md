@@ -798,6 +798,20 @@ Cocoa host 159.1, skia headless 159.0; with metrics 174.6 before and **154.5**
 after the fix. At load (racket/gui instantiated, nothing shown) skia is
 141.2 MB vs native 138.0 (+3 MB: the draw shim and the platform modules).
 
+### WebGPU canvases (webgpu.rkt)
+
+`(new canvas% [style '(webgpu)])` gives the canvas a WebGPU context: `(send canvas get-webgpu-context)` returns a
+`webgpu-context%` from the separate racket-webgpu package (wgpu-native: Metal on macOS, Vulkan on Linux; the
+package must be on the collection path, e.g. `racket -S racket-webgpu/webgpu-lib`), or `#f` with the reason logged
+when the package or an adapter is missing. The context owns a device and a BGRA8 colour texture (and a depth
+texture) at the canvas's scaled client size; `(send ctx render! proc)` runs `proc` (which builds and submits the
+commands) and presents: the texture is copied into a padded buffer, mapped, and its rows are copied into the
+canvas bitmap (Cairo ARGB32 has the same byte order as BGRA8), which canvas.rkt draws like the `'gl` bitmap. No
+Racket changes; the hooks are the `'webgpu` style in `mrcanvas.rkt`, `get-webgpu-context` on `canvas%`, and
+`make-webgpu-context` in wx/skia/canvas.rkt (nothing changes for other canvases). Zero-copy presentation
+(sharing the MTLDevice with Skia) is a later step. Test: `gui-test/tests/racket/gui/skia/webgpu-test.rkt`
+(skipped without the collection).
+
 ## Performance (OpenGL canvases)
 
 `swap-gl-buffers` is the whole present path (system: resolve blit, `glReadPixels`,
