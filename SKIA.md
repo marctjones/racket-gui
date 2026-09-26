@@ -607,17 +607,19 @@ Issues #11, #16, #17, #18, #19, #20 (milestones "Opt2 · macOS", "Opt2 · All
 platforms"; racket-skia#14). Only this platform's code changed (DrRacket, the
 samples, the class layer and wxme are untouched).
 
-**Profile of a DrRacket keystroke** (headless, in-process `on-char`, all
-threads sampled, 300 keys, before the changes): the eventspace handler 71%
-(DrRacket/framework/wxme: `on-char` → `insert` 22%, the colorer's
+**Profile of a DrRacket keystroke** (headless, in-process `on-char`, 300
+keys, before the changes): ~1.3-1.5 ms of process CPU per key. Of the
+eventspace handler's active time (a sampling profile of all threads; blocked
+threads are sampled too, so these are shares, not CPU), DrRacket, the
+framework and wxme take nearly all: `on-char` → `insert` 22%, the colorer's
 `match-parens` 14%, the status line's `line-numbers` 10%, the editor's
-`refresh` 19%, `on-paint` mixins of DrRacket tools 7% each), and the skia
-render thread 29%. The render thread's share was the frame: a keystroke
-flushed the definitions canvas's backing store, which marked the whole canvas
-dirty, so each key recomposited 82% of the window (headless 0.34 ms at 1x;
-on the Mac at 2x: render 0.75-0.98 ms + IOSurface copy 0.15-0.22 ms per key).
-Frames per key: 1.0-1.4. The key's own work (wxme, class dispatch) is the
-same on every backend and is not changed here.
+`refresh` 19%, `on-paint` mixins of DrRacket tools ~7% each. The platform's
+part is the frame (`PLT_SKIA_METRICS`): 0.34-0.46 ms of rendering per key
+headless at 1x, because a keystroke flushed the definitions canvas's backing
+store, which marked the whole canvas dirty, so each key recomposited 82% of
+the window (on the Mac at 2x: render 0.75-0.98 ms + IOSurface copy 0.15-0.22
+ms per key). Frames per key: 1.0-1.4. The key's own work (wxme, class
+dispatch) is the same on every backend and is not changed here.
 
 **Changes** (each with an environment switch for A/B runs):
 
