@@ -424,7 +424,8 @@ own event loops can be driven.
 | apps-test | the guide's hello, the canvas sample, a text% notepad, pict, 2htdp/universe big-bang, slideshow, plot-frame |
 | drracket-test | DrRacket starts, runs a typed program (Cmd-R), evaluates in the REPL, opens a menu |
 | present-cocoa-test | macOS: both ways of turning a frame into a CGImage give the same pixels; IOSurface presentation after partial updates shows exactly the frame; a Metal window's GPU frame (with a partial repaint) equals the same drawing on a CPU bitmap |
-| redraw-test | incremental redraw: changes repaint only their views' areas, and the frame equals a full redraw after label, check box, canvas, typing, relayout, list scrolling, popup and resize changes |
+| redraw-test | incremental redraw: changes repaint only their views' areas, and the frame equals a full redraw after label, check box, canvas, typing, relayout, list scrolling, popup and resize changes; a pasteboard% moved right after its frame is shown leaves no unpainted canvas (a discarded backing store is painted whole again) |
+| widget-bugs-test | the widget bugs racket-skia's old gallery toolkit had (tests/BUGS.md), on the real widgets: keys on empty list boxes, choices and combo fields, PageUp/PageDown, disabled controls (keys, focus, clicks, tab strip, Tab traversal), Tab into hidden panels and other tabs' pages, a button pressed while a popup opens; no handler raises |
 | metrics-test | `PLT_SKIA_METRICS`: input, frame, memory, first-frame records and the summarizer |
 | clipboard-cocoa-test | macOS: clipboard images through the host on a private pasteboard (PNG round trip, TIFF-only images from other applications, text) |
 | anim-test | `PLT_SKIA_ANIMATIONS=1`: menu and dialog fades, input during and right after them, time to visible/closed/next input |
