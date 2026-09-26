@@ -305,6 +305,58 @@ eventspace. Key translation reuses the gtk platform's `map-key-code` and
   shown (a keyboard-less compositor never gives it). `PLT_SKIA_TEST_SHOTS=dir`
   saves a screenshot (grim) before each window the tests close.
 
+### OpenGL canvases (gl.rkt)
+
+A window is one Skia frame composed by Racket, so a `'gl` canvas has no native
+surface of its own. Instead it owns an **offscreen OpenGL context** that draws
+into a framebuffer object (FBO), and `swap-gl-buffers` copies the FBO into a
+bitmap that the canvas shows like its backing store (the view is marked dirty,
+so the next frame composites it with incremental redraw). racket/gui's class
+layer (`with-gl-context`, `swap-gl-buffers`, `get-gl-client-size`,
+`gl-config%`, `make-gl-bitmap`) and programs such as sgl and the GL board games
+are unchanged.
+
+* **Contexts.** macOS: CGL (OpenGL.framework, deprecated but present), legacy
+  2.1 profile unless `(send conf set-legacy? #f)` (3.2 core). Linux: EGL on
+  Mesa's surfaceless platform (`EGL_MESA_platform_surfaceless`, else the default
+  display), desktop OpenGL API (`eglBindAPI(EGL_OPENGL_API)`, compatibility
+  profile, or 3.2 core), made current with no surface
+  (`EGL_KHR_surfaceless_context`, else a shared 1x1 pbuffer); sgl's `libGL.so.1`
+  (glvnd) dispatches to whichever EGL context is current. The same code serves
+  the GTK host (under sway there is no GL window anyway) and the headless host.
+  A `gl-config` share context is honoured when it is another skia GL context.
+* **Framebuffer.** An RGBA8 color renderbuffer, multisampled when the config
+  asks (clamped to `GL_MAX_SAMPLES`, dropped if the FBO is then incomplete), a
+  `DEPTH24_STENCIL8` (or depth-only) renderbuffer, sized to
+  `get-gl-client-size` (pixels in hires mode, points otherwise, as on Cocoa) and
+  reallocated whenever the canvas size changed when the context is next made
+  current. The FBO is bound every time the context is made current.
+* **Swap.** Blit (resolving multisampling) into a single-sample RGB8 FBO, so the
+  frame is opaque like a native GL view whatever alpha the program clears to;
+  `glReadPixels` as `GL_BGRA`/`GL_UNSIGNED_INT_8_8_8_8_REV`, which is the byte
+  order of racket/draw's ARGB32 pixels on both draw backends, straight into the
+  bitmap's memory (`cairo_image_surface_get_data*`); rows flipped with `memcpy`.
+  Scissor, pack alignment/row length, pack buffer and framebuffer bindings are
+  saved and restored around it.
+* **Current context.** `call-as-current` makes the context current on the OS
+  thread (all Racket threads of a place share it) and restores whatever was
+  current before (sgl's dummy AGL context on macOS, or the same context when
+  nested); racket/draw's `gl-context%` lock serializes Racket threads, exactly
+  as on the native platforms (so, as there, one thread cannot nest two
+  different contexts).
+* **`make-gl-bitmap`** makes the same offscreen context at the bitmap's size;
+  the pixels are read back when racket/draw next uses the bitmap after the
+  context was made current (drawing it, `get-argb-pixels`, `save-file`).
+* **Loading.** gl.rkt (and OpenGL.framework / libEGL) is loaded only when a
+  program asks a `'gl` canvas for its context or calls `make-gl-bitmap`.
+* **iOS and Android**: no desktop OpenGL (only OpenGL ES, which sgl's
+  fixed-function GL 1.x does not target): `get-gl-context` is `#f` (the games
+  then show their "requires OpenGL" message box, as before), `with-gl-context`
+  raises racket/gui's "no gl context available", `make-gl-bitmap` raises
+  `exn:fail:unsupported`, and the reason ("iOS has no desktop OpenGL (only
+  OpenGL ES)") is logged on the `racket/gui` topic. The same happens on a Linux
+  system without Mesa's EGL/GL.
+
 ## Tests
 
 `gui-test/tests/racket/gui/skia/` (run with `raco test`): the tests require
@@ -774,14 +826,16 @@ not installed in the racket-skia-final image). The live AppKit tests
   unplugged) is not handled.
 * Files dragged onto a window (macOS: the host's view takes file URLs) go to
   `on-drop-file` of the window under the drop point or the nearest parent that
-  accepts dropped files (`accept-drop-files`). No native file/print dialogs, no OpenGL
-  (`make-gl-bitmap` and `'gl` canvases raise `exn:fail:unsupported`).
-* OpenGL stays unsupported (`make-gl-bitmap` and `'gl` canvases raise
-  `exn:fail:unsupported`): a window is one Skia raster frame composed by Racket,
-  there is no per-canvas native surface for a GL context to draw into; Apple
-  deprecated OpenGL on macOS and iOS has only OpenGL ES (also deprecated), which
-  sgl's and the GL board games' desktop GL 1.x calls do not target. Supporting
-  it would mean GL canvases as separate native layers or a translation to Metal.
+  accepts dropped files (`accept-drop-files`). No native file/print dialogs.
+* OpenGL (see "OpenGL canvases"): macOS and Linux only; every
+  `swap-gl-buffers` is a GPU-to-CPU readback of the whole canvas (see
+  Performance), so GL canvases cost more per frame than on the native platforms
+  and `sync-swap` (vsync) has no effect. Contexts are offscreen, so there is no
+  default framebuffer: a program that binds framebuffer 0 to draw "to the window"
+  draws nowhere (bind the framebuffer that was bound on entry instead), and
+  `glDrawBuffer(GL_BACK)`/`GL_FRONT` are errors on an FBO. Stereo and
+  accumulation buffers are not provided. iOS and Android: unsupported (no
+  desktop OpenGL).
 * Linux (GTK host): Wayland ignores a window's position (`set-position`,
   centering) and toplevel opacity (dialog fades end without fading); GTK 3's
   scale is an integer, so a fractional compositor scale is the compositor's
