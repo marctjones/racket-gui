@@ -308,13 +308,22 @@ eventspace. Key translation reuses the gtk platform's `map-key-code` and
 ### OpenGL canvases (gl.rkt)
 
 A window is one Skia frame composed by Racket, so a `'gl` canvas has no native
-surface of its own. Instead it owns an **offscreen OpenGL context** that draws
-into a framebuffer object (FBO), and `swap-gl-buffers` copies the FBO into a
-bitmap that the canvas shows like its backing store (the view is marked dirty,
-so the next frame composites it with incremental redraw). racket/gui's class
-layer (`with-gl-context`, `swap-gl-buffers`, `get-gl-client-size`,
-`gl-config%`, `make-gl-bitmap`) and programs such as sgl and the GL board games
-are unchanged.
+surface of its own. Instead it owns an **offscreen OpenGL context**, and
+`swap-gl-buffers` copies its frame into a bitmap that the canvas shows like its
+backing store (the view is marked dirty, so the next frame composites it with
+incremental redraw). racket/gui's class layer (`with-gl-context`,
+`swap-gl-buffers`, `get-gl-client-size`, `gl-config%`, `make-gl-bitmap`) and
+programs such as sgl and the GL board games (checkers, gobblet, jewel, the
+games/doors library) are unchanged.
+
+The context comes from a **provider**, `PLT_GL_PROVIDER`:
+
+| provider | contexts | frame | swap | default on |
+|---|---|---|---|---|
+| `system` | CGL (macOS), EGL + Mesa/glvnd (Linux) | framebuffer object | blit + `glReadPixels` into the bitmap | macOS, Linux |
+| `tinygl` | marctjones/tinygl-racket (TinyGL, software GL 1.x) | memory Z-buffer | copy into the bitmap (`tglr_read`) | iOS, Android (once packaged) |
+
+**system provider**
 
 * **Contexts.** macOS: CGL (OpenGL.framework, deprecated but present), legacy
   2.1 profile unless `(send conf set-legacy? #f)` (3.2 core). Linux: EGL on
@@ -349,13 +358,43 @@ are unchanged.
   context was made current (drawing it, `get-argb-pixels`, `save-file`).
 * **Loading.** gl.rkt (and OpenGL.framework / libEGL) is loaded only when a
   program asks a `'gl` canvas for its context or calls `make-gl-bitmap`.
-* **iOS and Android**: no desktop OpenGL (only OpenGL ES, which sgl's
-  fixed-function GL 1.x does not target): `get-gl-context` is `#f` (the games
-  then show their "requires OpenGL" message box, as before), `with-gl-context`
-  raises racket/gui's "no gl context available", `make-gl-bitmap` raises
-  `exn:fail:unsupported`, and the reason ("iOS has no desktop OpenGL (only
-  OpenGL ES)") is logged on the `racket/gui` topic. The same happens on a Linux
-  system without Mesa's EGL/GL.
+* **Without a provider** (`system` on iOS or Android, which have only OpenGL ES
+  that sgl's fixed-function GL 1.x does not target; Linux without Mesa's
+  EGL/GL; `tinygl` when sgl's libGL is not TinyGL): `get-gl-context` is `#f`
+  (the games then show their "requires OpenGL" message box, as before),
+  `with-gl-context` raises racket/gui's "no gl context available",
+  `make-gl-bitmap` raises `exn:fail:unsupported`, and the precise reason is
+  logged on the `racket/gui` topic (e.g. "iOS has no desktop OpenGL (only
+  OpenGL ES); PLT_GL_PROVIDER=tinygl uses TinyGL").
+* **Linux Mesa version.** Debian 12's Mesa 22.3 crashes in `GL_SELECT` mode when
+  a display list with merged primitives is called (`st_feedback_draw_vbo`); the
+  games/doors walls hit it on every click (checkers, gobblet, jewel do not).
+  Mesa 25 (bookworm-backports) is fine; the test image
+  (`racket-skia/gtkhost-linux/Containerfile.gl`) uses it.
+
+**tinygl provider** (racket-gui #22/#23; plan: racket-skia `plans/opengl-and-webgpu.md`)
+
+* sgl binds GL by library name, so TinyGL must be the libGL that sgl loads:
+  `libGL.so.1` (and Mesa GLU built against it, `libGLU.so.1`: Debian's libGLU
+  calls glvnd's libOpenGL, not whatever libGL is loaded) in a Racket library
+  search directory (`(get-lib-search-dirs)`, e.g. the user lib dir
+  `~/.local/share/racket/9.3/lib`) on Linux and Android; on macOS and iOS sgl
+  uses an absolute Apple path, so it needs the ffi-lib redirect (racket-mobile
+  #37). gl.rkt checks that sgl's libGL has TinyGL's `tglr_*` functions and
+  otherwise reports the mismatch as the unavailable reason.
+* The fork (`tinygl-racket`, branch `racket`: `build-racket.sh`,
+  `build-glu.sh`) adds switchable contexts (`tglr_create`, `tglr_make_current`,
+  `tglr_resize`, `tglr_read`), the GL 1.x entry points sgl and the games call
+  that TinyGL lacked, RGBA textures, and fixes (a cyclic light list that hung
+  jewel, list name 0, exit on a 0x0 viewport).
+* Renders at 1 pixel per point and Skia upscales (owner decision, revisit after
+  the performance gate); `PLT_GL_SOFTWARE_HIRES=1` renders at the backing scale
+  when the gl-config asks for hires mode.
+* Fidelity (racket-gui #24): no stencil buffer (gl-board's piece shadows are
+  drawn over the pieces), no alpha blending (`GL_SRC_ALPHA` factors: the
+  translucent games/doors walls do not show), no multisampling, texture alpha
+  dropped, 16-bit depth, one fixed texture size. Picking (`GL_SELECT`) works:
+  moves are accepted in checkers, gobblet and doors.
 
 ## Tests
 
@@ -378,7 +417,8 @@ own event loops can be driven.
 | form-test | samples/form.rkt: text field, choice popup, radio box, group box, check boxes, list box, tab panel, slider, gauge, menu bar (click and shortcut), modal message box |
 | controls-test | Tab/Shift-Tab/Space/arrows over controls, focus rings, disabled controls, list-box extended selection, double click, columns and headers, popup-menu on a canvas, scrolling panel, combo-field% |
 | dialogs-test | message-box, get-text-from-user, color and font dialogs, get-file (path-dialog%) |
-| games-test | games/mines, same, lights-out, blackjack (pasteboard cards with animation) |
+| games-test | games/mines, same, lights-out, blackjack (pasteboard cards with animation); where OpenGL is available: checkers, gobblet (a piece dragged and moved), jewel (a game started, two jewels swapped), a games/doors scene (samples/doors-demo.rkt: the player dragged to another room); `PLT_SKIA_GL_SHOTS=dir` saves the windows |
+| gl-test | 'gl canvases and `make-gl-bitmap` with sgl: colors, row order, depth and stencil tests, resize, animation, a second canvas, nested and other-thread `with-gl-context`, swap time of a 600x600 canvas; without a provider, that `get-gl-context` is #f with a reason |
 | apps-test | the guide's hello, the canvas sample, a text% notepad, pict, 2htdp/universe big-bang, slideshow, plot-frame |
 | drracket-test | DrRacket starts, runs a typed program (Cmd-R), evaluates in the REPL, opens a menu |
 | present-cocoa-test | macOS: both ways of turning a frame into a CGImage give the same pixels; IOSurface presentation after partial updates shows exactly the frame; a Metal window's GPU frame (with a partial repaint) equals the same drawing on a CPU bitmap |
@@ -756,6 +796,35 @@ Cocoa host 159.1, skia headless 159.0; with metrics 174.6 before and **154.5**
 after the fix. At load (racket/gui instantiated, nothing shown) skia is
 141.2 MB vs native 138.0 (+3 MB: the draw shim and the platform modules).
 
+## Performance (OpenGL canvases)
+
+`swap-gl-buffers` is the whole present path (system: resolve blit, `glReadPixels`,
+row flip, view invalidation; tinygl: `tglr_read`). "frame" is one `on-paint` of the
+game's canvas (drawing + swap), from `frame-time.rkt`-style runs of 20 paints after
+3 warm-ups, headless host, racket/draw on Skia; "scale" is the host's backing scale
+(the games ask for hires mode, so at scale 2 the system provider draws 4x the
+pixels). gl-test's 600x600 canvas: swap only.
+
+| where | provider | canvas (px) | swap ms | frame ms |
+|---|---|---|---|---|
+| macOS, Apple M5 | system (CGL, "Apple M5") | gl-test 600x600 | 1.1-2.0 | |
+| | | gl-test 1200x1200 (scale 2) | 7.4 (CPU frames), 5.6 (`PLT_SKIA_GPU=1`) | |
+| | | checkers 800x574 / 1600x1148 | 1.2 / 4.3 | 1.8 / 5.2 |
+| | | jewel 640x480 / 1280x960 | 1.2 / 3.1 | 3.6 / 4.7 |
+| Linux VM (libkrun, 6 vCPU of the M5) | system (EGL, llvmpipe, Mesa 25) | gl-test 600x600 | 1.4-2.8 | |
+| | | gl-test 1200x1200 (scale 2) | 5.9 | |
+| | | checkers 800x574 / 1600x1148 | 2.4 / 9.9 | 8.2 / 26.7 |
+| | | jewel 640x480 / 1280x960 | 1.8 / 6.8 | 7.1 / 23.0 |
+| Linux VM | tinygl (1x) | gl-test 600x600 | 0.1-0.25 | |
+| | | checkers 800x574 | 0.16 | 1.1 |
+| | | jewel 640x480 | 0.2 | 1.2-2.5 |
+| Linux VM | tinygl, `PLT_GL_SOFTWARE_HIRES=1`, scale 2 | checkers 1600x1148 / jewel 1280x960 | 0.6 / 0.6 | 3.4 / 4.2 |
+
+With Cairo as racket/draw's backend the macOS swap of a 600x600 canvas measured
+1.1-3.9 ms. The readback dominates the system provider's swap and grows with the
+pixel count; TinyGL's frames are cheap because it does far less (no stencil,
+blending, multisampling or perspective-correct texturing, 16-bit depth).
+
 ## Status
 
 **M1** (`v0.1.0-wx-skia-m1`): `PLT_GUI_BACKEND=skia racket hello.rkt` shows a
@@ -816,6 +885,19 @@ with hello-test alone or in the other three runs; cause not found); Linux GTK ho
 not installed in the racket-skia-final image). The live AppKit tests
 (`PLT_SKIA_LIVE=1`) were not run (they take the focus).
 
+**OpenGL canvases** (`v0.10.0-gl`, racket-gui #21, #22, #23): `'gl` canvases,
+`with-gl-context`, `swap-gl-buffers`, `get-gl-client-size` and `make-gl-bitmap` on
+offscreen contexts (see "OpenGL canvases"): the `system` provider on macOS (CGL) and
+Linux (EGL + Mesa), a `tinygl` provider (software, tinygl-racket) spiked on Linux.
+checkers, gobblet, jewel and a games/doors scene run unmodified (`racket -l
+games/checkers` etc.) on the macOS host, the headless host and the GTK host under
+sway, played by scripted drags and clicks and checked by eye from screenshots; with
+TinyGL on Linux too (with the fidelity gaps listed there). Tests (2026-09-26): the
+whole suite passes with the GL tests included, 342 checks on macOS headless with
+racket/draw on Skia and 342 on Cairo; on Linux 308 headless on both backends and
+340 of 341 on the GTK host (halfdraw-test's timing check failed once under load
+and passed on 3 reruns).
+
 ## Limits (current)
 
 * GPU window surfaces exist only for Metal (macOS, iOS). Linux (and the
@@ -827,15 +909,18 @@ not installed in the racket-skia-final image). The live AppKit tests
 * Files dragged onto a window (macOS: the host's view takes file URLs) go to
   `on-drop-file` of the window under the drop point or the nearest parent that
   accepts dropped files (`accept-drop-files`). No native file/print dialogs.
-* OpenGL (see "OpenGL canvases"): macOS and Linux only; every
-  `swap-gl-buffers` is a GPU-to-CPU readback of the whole canvas (see
-  Performance), so GL canvases cost more per frame than on the native platforms
-  and `sync-swap` (vsync) has no effect. Contexts are offscreen, so there is no
-  default framebuffer: a program that binds framebuffer 0 to draw "to the window"
-  draws nowhere (bind the framebuffer that was bound on entry instead), and
-  `glDrawBuffer(GL_BACK)`/`GL_FRONT` are errors on an FBO. Stereo and
-  accumulation buffers are not provided. iOS and Android: unsupported (no
-  desktop OpenGL).
+* OpenGL (see "OpenGL canvases"): the system GL on macOS and Linux only; iOS and
+  Android wait for TinyGL to be packaged (racket-mobile #36, #37) and have no
+  OpenGL until then. Every system-provider `swap-gl-buffers` is a GPU-to-CPU
+  readback of the whole canvas (see Performance), so GL canvases cost more per
+  frame than on the native platforms, and `sync-swap` (vsync) has no effect.
+  Contexts are offscreen, so there is no default framebuffer: a program that binds
+  framebuffer 0 to draw "to the window" draws nowhere (bind the framebuffer that
+  was bound on entry instead), and `glDrawBuffer(GL_BACK)`/`GL_FRONT` are errors on
+  an FBO. Stereo and accumulation buffers are not provided. Contexts are not freed
+  when their canvas is collected. The games/doors library's door bitmaps and key
+  icon fail with the current sgl on every platform (`bitmap->gl-list` keyword
+  arguments; a drawer taking `#:optional`), so samples/doors-demo.rkt uses neither.
 * Linux (GTK host): Wayland ignores a window's position (`set-position`,
   centering) and toplevel opacity (dialog fades end without fading); GTK 3's
   scale is an integer, so a fractional compositor scale is the compositor's
