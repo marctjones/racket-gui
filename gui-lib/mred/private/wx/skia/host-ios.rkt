@@ -6,7 +6,7 @@
 ;;   app_gpu_*                       the Metal drawable; app_gpu_context: the GrDirectContext,
 ;;                                   on which the windows' frames are GPU surfaces (gpu.rkt)
 ;;   app_show_keyboard, app_clipboard_*, app_stage
-;;   EV_MEMORY                       memory warning / background: collect garbage
+;;   EV_MEMORY                       memory warning / background: collect garbage, reserve 0
 ;;   EV_APPSTATE                     the app became inactive / active: windows deactivate / activate
 ;; The device has one screen (`single-surface?`): every frame fills it (the
 ;; UIKit view, inside the safe area and above the soft keyboard), dialogs are
@@ -14,6 +14,7 @@
 ;; into one screen image that it presents.
 (require ffi/unsafe
          ffi/unsafe/port
+         (only-in ffi/unsafe/vm vm-eval)
          racket/class
          racket/draw
          racket/draw/unsafe/cairo
@@ -464,6 +465,7 @@
 
     (define/private (deliver win e) ((send win get-handler) e))
 
+    (define saved-reserve #f) ; Chez's heap-reserve-ratio while memory is being given back
     (define home-handler void)
     (define/public (set-home-handler! proc) (set! home-handler proc))
 
@@ -532,17 +534,27 @@
         [(= t EV_APPSTATE)
          (cond
            [(= 1 (appevent-key ev))
+            (when saved-reserve   ; back from the background (EV_MEMORY 1/2): the heap may keep a reserve again
+              (vm-eval `(heap-reserve-ratio ,saved-reserve))
+              (set! saved-reserve #f))
             (define l (input-windows))
             (when (pair? l) (activate-window (car l)))]
            [else (for ([w (in-list windows)]) (send w set-active! #f))])]
-        ;; a memory warning (key 0) or the app went to the background (key 1): the shim has
-        ;; freed Skia's GPU cache; a major GC frees the pixels of unreachable bitmaps (they are
-        ;; malloc'd outside the Racket heap and freed by finalization)
+        ;; memory (racket-mobile #48): the shim has freed Skia's caches, then sends key 0 (a memory
+        ;; warning), 1 (the app went to the background) or 2 (a second warning within 30 s).
+        ;; 0: a major GC (bitmaps' pixels are malloc'd outside the Racket heap and freed by
+        ;; finalization). 1, 2: also drop the CPU screen image and, until the app is active again,
+        ;; give every free heap segment back to the OS (Chez's heap-reserve-ratio 0).
         [(= t EV_MEMORY)
+         (define level (appevent-key ev))
+         (when (and (>= level 1) (not saved-reserve))
+           (set! saved-reserve (vm-eval '(heap-reserve-ratio)))
+           (vm-eval '(heap-reserve-ratio 0.0)))
+         (when (>= level 1)
+           (call-with-semaphore lock (lambda () (set! screen-bm #f) (set! last-frame #f))))
          (collect-garbage 'major)
-         (app-stage (format "skia host: ~a: major GC done, Racket heap ~a MB"
-                            (if (= 1 (appevent-key ev)) "background" "memory warning")
-                            (quotient (current-memory-use) 1000000)))]
+         (app-stage (format "skia host: memory level ~a: major GC done, Racket heap ~a MB"
+                            level (quotient (current-memory-use) 1000000)))]
         [(= t EV_MARKED)
          ;; the composition changed: its text and selection come from the shim
          (define-values (p l n) (app-marked-text))
