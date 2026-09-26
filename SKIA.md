@@ -895,8 +895,8 @@ sway, played by scripted drags and clicks and checked by eye from screenshots; w
 TinyGL on Linux too (with the fidelity gaps listed there). Tests (2026-09-26): the
 whole suite passes with the GL tests included, 342 checks on macOS headless with
 racket/draw on Skia and 342 on Cairo; on Linux 308 headless on both backends and
-340 of 341 on the GTK host (halfdraw-test's timing check failed once under load
-and passed on 3 reruns).
+341 on the GTK host (one earlier run had halfdraw-test's timing check fail under
+load; it passed on 3 reruns and in the final run).
 
 ## Limits (current)
 
