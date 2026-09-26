@@ -57,7 +57,24 @@
 
     (define/override (queue-backing-flush)
       (end-delay)
+      ;; something drew into a backing store made after the last one was thrown away (see
+      ;; `reset-backing-retained`): most of it is blank, so ask for a full paint
+      (when stale? (send canvas queue-paint))
       (send canvas queue-backing-flush))
+
+    ;; The backing store is thrown away when a queued paint finds the canvas not shown
+    ;; (e.g. a frame's `show` runs the queued paints just before the window is shown).
+    ;; A refresh that then draws only part of the canvas (a pasteboard% moving a card)
+    ;; would leave the rest of the new backing store blank, and nothing would paint the
+    ;; whole canvas since a backing store exists. `stale?` stays set until a paint
+    ;; starts from a clean slate.
+    (define stale? #f)
+    (define/override (reset-backing-retained [proc void])
+      (set! stale? #t)
+      (super reset-backing-retained proc))
+    (define/override (clean-slate)
+      (set! stale? #f)
+      (super clean-slate))
 
     (define/override (flush)
       (send canvas flush))

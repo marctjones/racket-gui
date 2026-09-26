@@ -196,3 +196,28 @@
   (check-true (> (skia-frame-count w3) n) "a frame when restored")
   (check-true (skia-full-render-matches? w3) "restored: same pixels")
   (send f3 show #f))
+
+;; A canvas whose backing store was thrown away (a queued paint found it not shown yet: a
+;; frame's `show` runs the queued paints just before the window is shown) is painted whole
+;; again when something draws only part of it. A pasteboard% moving a card right after the
+;; frame is shown left the rest of the canvas unpainted (the games/blackjack table: a
+;; white staircase on the old background).
+(let ()
+  (define f4 (new frame% [label "Pasteboard"] [width 300] [height 240]))
+  (define pb (new pasteboard%))
+  (define ec4 (new editor-canvas% [parent f4] [editor pb] [style '(no-hscroll no-vscroll)]))
+  (define sn (make-object image-snip% (make-bitmap 40 60)))
+  (send pb insert sn 10 10)
+  (send f4 show #t)
+  ;; moved at once, as a game does after showing its window
+  (for ([i 5])
+    (send pb move-to sn (+ 10 (* 20 i)) (+ 10 (* 15 i))))
+  (define w4 (find-skia-window "Pasteboard"))
+  (pump-events)
+  (define-values (fw fh) (send ec4 get-client-size))
+  (for ([p (list (list (- fw 20) (- fh 20)) (list (quotient fw 2) (quotient fh 2)) (list (- fw 20) 20))])
+    (define-values (x y) (client->window ec4 (car p) (cadr p)))
+    (check-true (color-near? (skia-pixel w4 x y) 255 255 255 2)
+                (format "canvas pixel at ~a,~a is white: ~a" x y (skia-pixel w4 x y))))
+  (check-true (skia-full-render-matches? w4) "pasteboard: same pixels")
+  (send f4 show #f))
