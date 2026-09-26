@@ -340,14 +340,23 @@
 ;; ------------------------------------------------------------------------
 ;; offscreen contexts
 
+;; whether a context can be made (for system: the library loads and a probe context with
+;; a framebuffer works, e.g. not in an ssh session without a renderer); cached
 (define (gl-supported?)
   (case provider
     [(tinygl) (and (tinygl-lib) #t)]
     [else
-     (case platform
-       [(cgl) (and cgl-lib #t)]
-       [(egl) (and (egl-get-display) #t)]
-       [else #f])]))
+     (when (eq? system-probe 'unknown)
+       (set! system-probe (and (system-lib-ok?) (make-fbo-offscreen #f) #t)))
+     system-probe]))
+
+(define system-probe 'unknown)
+
+(define (system-lib-ok?)
+  (case platform
+    [(cgl) (and cgl-lib #t)]
+    [(egl) (and (egl-get-display) #t)]
+    [else #f]))
 
 ;; conf : gl-config% or #f -> an offscreen context (offscreen-gl% or tinygl-gl%), or #f
 ;; (the reason is in `gl-unavailable-reason`)
@@ -360,7 +369,7 @@
   (define c (or conf (new gl-config%)))
   (define share (let ([s (send c get-share-context)])
                   (and s (s . is-a? . skia-gl-context%) (send s get-handle))))
-  (define ctx (and (gl-supported?)
+  (define ctx (and (system-lib-ok?)
                    (case platform
                      [(cgl) (cgl-create c share)]
                      [(egl) (egl-create c share)]
