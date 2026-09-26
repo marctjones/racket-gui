@@ -30,7 +30,7 @@
 (command-line
  #:once-each
  [("--runs") n "runs per backend (default 3)" (set! runs (string->number n))]
- [("--backends") b "comma-separated: native,skia,skia-cpu,skia-before (skia: GPU window surfaces where available; skia-cpu: CPU frames, PLT_SKIA_GPU=0; skia-before: whole-window redraw and CGImage present)"
+ [("--backends") b "comma-separated: native,skia,skia-cpu,skia-before (skia: GPU window surfaces where available; skia-cpu: CPU frames, PLT_SKIA_GPU=0; skia-before: whole-window redraw and CGImage present; skia-cpu-v07: skia-cpu without canvas damage and inline rendering)"
                   (set! backends (string-split b ","))]
  [("--scenarios") s "comma-separated scenario names" (set! scenarios (string-split s ","))]
  [("--drracket") "also DrRacket startup and typing (a process of its own)" (set! drracket? #t)]
@@ -52,7 +52,7 @@
   (environment-variables-set! e #"PLTUSERHOME" (string->bytes/utf-8 (path->string home)))
   (for ([k '(#"PLT_GUI_BACKEND" #"PLT_DRAW_BACKEND" #"PLT_SKIA_HOST" #"PLT_SKIA_METRICS" #"PLT_SKIA_GPU")])
     (environment-variables-set! e k #f))
-  (when (member backend '("skia" "skia-cpu" "skia-before"))
+  (when (member backend '("skia" "skia-cpu" "skia-before" "skia-cpu-v07"))
     (environment-variables-set! e #"PLT_GUI_BACKEND" #"skia")
     (environment-variables-set! e #"PLT_DRAW_BACKEND" #"skia"))
   ;; skia-before: the skia platform as it was before incremental redraw: every change
@@ -68,11 +68,15 @@
     (environment-variables-set! e #"PLT_GUI_BACKEND" #"skia")
     (environment-variables-set! e #"PLT_DRAW_BACKEND" #"skia"))
   (environment-variables-set! e #"PLT_SKIA_PRESENT" (and (equal? backend "skia-before") #"cgimage"))
-  (when (and metrics-file (member backend '("skia" "skia-cpu" "skia-before")))
+  (when (and metrics-file (member backend '("skia" "skia-cpu" "skia-before" "skia-cpu-v07")))
     (environment-variables-set! e #"PLT_SKIA_METRICS" (string->bytes/utf-8 metrics-file)))
   ;; skia-cpu and skia-before: CPU frames (no GPU window surfaces)
-  (when (member backend '("skia-cpu" "skia-before"))
+  (when (member backend '("skia-cpu" "skia-before" "skia-cpu-v07"))
     (environment-variables-set! e #"PLT_SKIA_GPU" #"0"))
+  ;; skia-cpu-v07: skia-cpu with the keystroke-path changes after v0.7.0 turned off (every
+  ;; canvas change repaints the whole canvas; frames rendered only by the render thread)
+  (for ([k '(#"PLT_SKIA_CANVAS_DAMAGE" #"PLT_SKIA_INLINE_RENDER")])
+    (environment-variables-set! e k (and (equal? backend "skia-cpu-v07") #"0")))
   e)
 
 (define (run-child backend run names)
