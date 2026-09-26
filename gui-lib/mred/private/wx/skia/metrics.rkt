@@ -186,7 +186,7 @@
 (define next-id 0)
 (define pending null)       ; (vector id kind arrived-t dispatched-t) newest first
 (define first-frame? #t)
-(define last-frame-t (make-hasheq)) ; window id -> t of its previous present
+(define last-frame-t (make-weak-hasheq)) ; surface -> t of its previous present (weak: closed windows go away)
 (define input-kinds '(mouse-down mouse-up mouse-move wheel key-down key-up text))
 
 ;; An input event reached the platform at `arrived` (a metrics-now value, taken where the

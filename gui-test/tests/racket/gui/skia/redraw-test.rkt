@@ -105,7 +105,8 @@
                (send dc set-brush "red" 'solid)
                (send dc draw-rectangle 0 0 200 200)
                (send dc set-clipping-region #f)))
-(check-true (region-within? (list cnv)) (format "clipped draw: ~s" (skia-last-render-region w)))
+;; (the editor's caret may blink in between on a host whose window has the focus)
+(check-true (region-within? (list cnv ec)) (format "clipped draw: ~s" (skia-last-render-region w)))
 (check-true (< (region-area) (* 0.2 (area-of cnv))) (format "clipped draw is small: ~s" (skia-last-render-region w)))
 (check-true (skia-full-render-matches? w) "clipped draw: same pixels")
 (let-values ([(x y) (client->window cnv 30 25)])
@@ -125,7 +126,7 @@
 (direct-draw (lambda (dc)
                (send dc set-brush "blue" 'solid)
                (send dc draw-rectangle 60 40 20 20)))
-(check-true (region-within? (list cnv)) (format "unclipped draw: ~s" (skia-last-render-region w)))
+(check-true (region-within? (list cnv ec)) (format "unclipped draw: ~s" (skia-last-render-region w)))
 (check-true (skia-full-render-matches? w) "unclipped draw: same pixels")
 (send cnv refresh)
 (pump-events)
@@ -177,8 +178,8 @@
   (send f2 show #f))
 
 ;; a minimized window is not rendered (nothing of it is on screen), and it is repainted when
-;; it is restored
-(let ()
+;; it is restored (headless: Wayland compositors do not tell a client it was minimized)
+(when (eq? (skia-host-kind) 'headless)
   (define f3 (new frame% [label "Minimized"] [width 240] [height 120]))
   (define m3 (new message% [parent f3] [label "one"]))
   (send f3 show #t)
