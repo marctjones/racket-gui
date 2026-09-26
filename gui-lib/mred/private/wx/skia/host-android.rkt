@@ -9,6 +9,7 @@
 ;;                        GPU path, app_gpu_*, is not implemented yet: app_gpu_available = 0)
 ;;   app_dark_mode        the system's night mode (Configuration.uiMode)
 ;;   app_reduce_motion    the animator duration scale is 0 (Settings.Global)
+;;   app_gpu_paused       1 while the activity is paused: nothing is rendered then
 ;; Selected by the-host.rkt when ANDROID_ROOT is set (every Android process has it)
 ;; or PLT_SKIA_HOST=android.
 (require ffi/unsafe
@@ -22,9 +23,13 @@
 
 (define app-dark-mode (ffi "app_dark_mode" (_fun -> _int) (lambda () 0)))
 (define app-reduce-motion (ffi "app_reduce_motion" (_fun -> _int) (lambda () 0)))
+(define app-paused (ffi "app_gpu_paused" (_fun -> _int) (lambda () 0)))
 
 (define host%
   (class ios:host%
     (super-new)
     (define/override (dark-mode?) (= 1 (app-dark-mode)))
-    (define/override (reduce-motion?) (= 1 (app-reduce-motion)))))
+    (define/override (reduce-motion?) (= 1 (app-reduce-motion)))
+    ;; while the activity is paused (in the background) windows are not rendered at all: what
+    ;; changes stays dirty and is drawn on resume (the shim shows the last frame meanwhile)
+    (define/override (can-render?) (and (super can-render?) (zero? (app-paused))))))
