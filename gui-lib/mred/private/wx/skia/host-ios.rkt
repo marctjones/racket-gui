@@ -224,12 +224,17 @@
     (define lock (make-semaphore 1))
 
     (define/public (get-windows) windows)
+    ;; An event that is ready once the shown-window list has changed after this call, so that
+    ;; a watcher (the app runner's) waits for the change instead of polling the list.
+    (define change-sema (make-semaphore))
+    (define/public (get-windows-change-evt) (semaphore-peek-evt change-sema))
     (define/public (get-present-count) present-count)
 
     ;; called in atomic mode (a frame's direct-show), so it must not block: the window list
     ;; is replaced in one step, and the screen is recomposited from a thread of its own
     (define/public (note-window win on?)
       (set! windows (let ([l (remq win windows)]) (if on? (cons win l) l)))
+      (let ([old change-sema]) (set! change-sema (make-semaphore)) (semaphore-post old))
       (cond
         [on? (activate-window win)]
         [else (send win set-active! #f)
