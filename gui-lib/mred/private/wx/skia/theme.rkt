@@ -23,6 +23,9 @@
                       poll-theme!
                       theme-generation
                       theme-description
+                      set-current-skia-theme!
+                      current-skia-theme
+                      set-theme-repaint-hook!
                       motion-ms
                       type-font
                       control-font
@@ -55,10 +58,19 @@
     (and (object-method-arity-includes? the-host method 0)
          (dynamic-send the-host method))))
 
+;; Live theme-variant override (e.g. the racket-studio-tools "Studio > Theme" menu):
+;; a box holding a symbol from `token-variants`, or #f to follow PLT_SKIA_THEME (the
+;; env var stays the default so nothing changes for anyone not using the switcher).
+;; `set-current-skia-theme!` is the only public way to change it; it lives here (not
+;; as a plain top-level box) so every caller goes through the repaint trigger below.
+(define variant-override (box #f))
+
 ;; the token set for the environment now
 (define (compute-tokset)
   (define v (let ([s (getenv "PLT_SKIA_THEME")]) (and s (string-downcase s))))
-  (define classic? (equal? v "classic"))
+  (define env-variant (if (equal? v "classic") 'classic 'modern))
+  (define variant (or (unbox variant-override) env-variant))
+  (define classic? (eq? variant 'classic))
   (define scheme
     (cond [(equal? v "dark") 'dark]
           [(equal? v "light") 'light]
@@ -70,7 +82,26 @@
             (host-flag 'high-contrast?))
         'high
         'normal))
-  (tokens (if classic? 'classic 'modern) scheme contrast (system-type)))
+  (tokens variant scheme contrast (system-type)))
+
+;; Repaint trigger reused by `set-current-skia-theme!`: surface.rkt installs the real
+;; hook (repaint every live surface), the same action the OS-appearance watcher thread
+;; already takes when `poll-theme!` detects a change. Defaults to a no-op so theme.rkt
+;; stays loadable stand-alone (e.g. from tests) before any surface exists.
+(define repaint-hook (box void))
+(define (set-theme-repaint-hook! thunk) (set-box! repaint-hook thunk))
+(define (repaint-all-for-theme!) ((unbox repaint-hook)))
+
+;; Set (or clear, with #f) the live theme-variant override and repaint every open
+;; window if the effective token set actually changed. `variant` should be one of
+;; `token-variants` (tokens.rkt); an unrecognised symbol is accepted here too (tokens.rkt
+;; is the module that validates/handles it) so this module never needs updating when a
+;; new theme variant is added.
+(define (set-current-skia-theme! variant)
+  (set-box! variant-override variant)
+  (when (refresh-theme!) (repaint-all-for-theme!))
+  (void))
+(define (current-skia-theme) (tokset-variant ts))
 
 (define (->color v)
   (make-object color% (inexact->exact (round (vector-ref v 0))) (inexact->exact (round (vector-ref v 1)))
