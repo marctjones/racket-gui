@@ -6,8 +6,8 @@
 ;; A window here is one Skia frame composed by Racket, so there is no native per-canvas
 ;; surface for a GL context to draw into. Instead each 'gl canvas (and each
 ;; `make-gl-bitmap` bitmap) owns an offscreen context from a *provider*, chosen by
-;; PLT_GL_PROVIDER (`system` or `tinygl`; default `system` on macOS and Linux, `tinygl` on
-;; iOS and Android):
+;; PLT_GL_PROVIDER (`system`, `tinygl`, or `gles`; default `system` on macOS and Linux,
+;; `tinygl` on iOS and Android):
 ;;
 ;; system: the OS's OpenGL, drawing into a framebuffer object (FBO)
 ;;   macOS  CGL (OpenGL.framework: deprecated, still present), legacy 2.1 or 3.2 core profile
@@ -30,6 +30,16 @@
 ;;   copies it into the bitmap (tglr_read, alpha forced to opaque). It renders at 1 pixel
 ;;   per point and Skia upscales (PLT_GL_SOFTWARE_HIRES=1: at the backing scale, when the
 ;;   gl-config asks for hires mode). No stencil buffer yet.
+;;
+;; gles: opt-in, Android only (racket-mobile #39, racket-gui #27 A6). gl4es
+;;   (github.com/ptitSeb/gl4es) is the libGL that sgl loads instead of TinyGL, translating
+;;   sgl's desktop GL 1.x/2.x calls to OpenGL ES 2, which is what the device or emulator's
+;;   real GPU driver exposes. Contexts and the FBO are EGL + the `system` provider's FBO
+;;   code (this file resolves its GL entry points from gl4es's library, not
+;;   eglGetProcAddress, so they land in gl4es's state tracking); `swap-buffers` is the same
+;;   blit + glReadPixels path as `system`. TinyGL stays the default (safer, no dependency on
+;;   host GPU passthrough); `gles` is a faster opt-in path gated on gl4es and a working
+;;   GLES2 driver both being present (`gl-unavailable-reason` says which is missing).
 ;;
 ;; Without a provider, `get-gl-context` returns #f and the reason is logged
 ;; (`gl-unavailable-reason`).
@@ -71,7 +81,7 @@
 (define provider
   (let ([env (getenv "PLT_GL_PROVIDER")])
     (cond
-      [(member env '("system" "tinygl")) (string->symbol env)]
+      [(member env '("system" "tinygl" "gles")) (string->symbol env)]
       [(memq platform '(ios android)) 'tinygl]
       [else 'system])))
 
@@ -81,13 +91,25 @@
   (and (eq? provider 'tinygl)
        (not (equal? (getenv "PLT_GL_SOFTWARE_HIRES") "1"))))
 
+;; gles: opt-in hardware-accelerated path on Android (racket-mobile #39, racket-gui #27 A6),
+;; using gl4es (github.com/ptitSeb/gl4es) as the libGL that sgl loads, translating sgl's
+;; desktop-GL 1.x calls to the device/emulator's real GLES2 driver through EGL. TinyGL
+;; (software, works everywhere) stays the Android/iOS default; gles is only meaningful on
+;; Android, where gl4es and a real GLES2 driver can be present.
+(define gles-on-android? (and (eq? platform 'android) (eq? provider 'gles)))
+
 (define unavailable-reason
-  (and (eq? provider 'system)
-       (case platform
-         [(ios) "iOS has no desktop OpenGL (only OpenGL ES); PLT_GL_PROVIDER=tinygl uses TinyGL"]
-         [(android) "Android has no desktop OpenGL (only OpenGL ES); PLT_GL_PROVIDER=tinygl uses TinyGL"]
-         [(none) "no OpenGL binding for this OS"]
-         [else #f])))
+  (cond
+    [(eq? provider 'gles)
+     (and (not (eq? platform 'android))
+          "PLT_GL_PROVIDER=gles needs Android (EGL against the device's real GLES2 driver, via gl4es)")]
+    [(eq? provider 'system)
+     (case platform
+       [(ios) "iOS has no desktop OpenGL (only OpenGL ES); PLT_GL_PROVIDER=tinygl uses TinyGL"]
+       [(android) "Android has no desktop OpenGL (only OpenGL ES); PLT_GL_PROVIDER=tinygl uses TinyGL"]
+       [(none) "no OpenGL binding for this OS"]
+       [else #f])]
+    [else #f]))
 
 (define (fail! why)
   (unless unavailable-reason (set! unavailable-reason why))
@@ -148,8 +170,10 @@
 ;; ------------------------------------------------------------------------
 ;; EGL (Linux)
 
+;; EGL serves two masters here: platform 'egl (Linux, desktop OpenGL, Mesa surfaceless) and
+;; gles-on-android? (Android, OpenGL ES 2 against the device's real driver, via gl4es).
 (define egl-lib
-  (and (eq? platform 'egl)
+  (and (or (eq? platform 'egl) gles-on-android?)
        (with-handlers ([exn:fail? (lambda (e) (fail! (format "cannot load libEGL: ~a" (exn-message e))))])
          (ffi-lib "libEGL" '("1" "")))))
 
@@ -166,6 +190,9 @@
 (define EGL_RENDERABLE_TYPE #x3040)
 (define EGL_OPENGL_BIT #x0008)
 (define EGL_OPENGL_API #x30A2)
+(define EGL_OPENGL_ES_API #x30A0)
+(define EGL_OPENGL_ES2_BIT #x0004)
+(define EGL_CONTEXT_CLIENT_VERSION #x3098) ; same numeric slot as EGL_CONTEXT_MAJOR_VERSION
 (define EGL_WIDTH #x3057)
 (define EGL_HEIGHT #x3056)
 (define EGL_EXTENSIONS #x3055)
@@ -200,17 +227,27 @@
   (when (not egl-display)
     (set! egl-display
           (or (and egl-lib eglGetProcAddress
-                   (let* ([client-exts (or (eglQueryString #f EGL_EXTENSIONS) "")]
-                          [gpd (and (regexp-match? #rx"EGL_MESA_platform_surfaceless" client-exts)
-                                    (let ([p (eglGetProcAddress "eglGetPlatformDisplayEXT")])
-                                      (and p (function-ptr p (_fun _int _pointer _pointer -> _pointer)))))]
-                          [dpy (or (and gpd (gpd EGL_PLATFORM_SURFACELESS_MESA #f #f))
-                                   (eglGetDisplay #f))])
-                     (and dpy
-                          (eglInitialize dpy #f #f)
-                          (eglBindAPI EGL_OPENGL_API)
-                          dpy)))
-              (begin (fail! (format "no EGL display with desktop OpenGL (eglGetError ~x)"
+                   (cond
+                     [gles-on-android?
+                      ;; the device/emulator's default display, no Mesa surfaceless extension
+                      (let ([dpy (eglGetDisplay #f)])
+                        (and dpy
+                             (eglInitialize dpy #f #f)
+                             (eglBindAPI EGL_OPENGL_ES_API)
+                             dpy))]
+                     [else
+                      (let* ([client-exts (or (eglQueryString #f EGL_EXTENSIONS) "")]
+                             [gpd (and (regexp-match? #rx"EGL_MESA_platform_surfaceless" client-exts)
+                                       (let ([p (eglGetProcAddress "eglGetPlatformDisplayEXT")])
+                                         (and p (function-ptr p (_fun _int _pointer _pointer -> _pointer)))))]
+                             [dpy (or (and gpd (gpd EGL_PLATFORM_SURFACELESS_MESA #f #f))
+                                      (eglGetDisplay #f))])
+                        (and dpy
+                             (eglInitialize dpy #f #f)
+                             (eglBindAPI EGL_OPENGL_API)
+                             dpy))]))
+              (begin (fail! (format "no EGL display with ~a (eglGetError ~x)"
+                                    (if gles-on-android? "OpenGL ES 2" "desktop OpenGL")
                                     (if eglGetError (eglGetError) 0)))
                      'failed))))
   (and (not (eq? egl-display 'failed)) egl-display))
@@ -218,21 +255,23 @@
 (define (egl-create conf share)
   (define dpy (egl-get-display))
   (and dpy
-       (let* ([cfg (eglChooseConfig dpy (list EGL_RENDERABLE_TYPE EGL_OPENGL_BIT
+       (let* ([cfg (eglChooseConfig dpy (list EGL_RENDERABLE_TYPE
+                                              (if gles-on-android? EGL_OPENGL_ES2_BIT EGL_OPENGL_BIT)
                                               EGL_SURFACE_TYPE EGL_PBUFFER_BIT
                                               EGL_RED_SIZE 8 EGL_GREEN_SIZE 8 EGL_BLUE_SIZE 8
                                               EGL_NONE)
                                     1)]
               [ctx (and cfg
-                        (eglBindAPI EGL_OPENGL_API)
+                        (eglBindAPI (if gles-on-android? EGL_OPENGL_ES_API EGL_OPENGL_API))
                         (eglCreateContext dpy cfg share
-                                          (if (send conf get-legacy?)
-                                              (list EGL_NONE)
-                                              (list EGL_CONTEXT_MAJOR_VERSION 3
-                                                    EGL_CONTEXT_MINOR_VERSION 2
-                                                    EGL_CONTEXT_OPENGL_PROFILE_MASK
-                                                    EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT
-                                                    EGL_NONE))))])
+                                          (cond
+                                            [gles-on-android? (list EGL_CONTEXT_CLIENT_VERSION 2 EGL_NONE)]
+                                            [(send conf get-legacy?) (list EGL_NONE)]
+                                            [else (list EGL_CONTEXT_MAJOR_VERSION 3
+                                                        EGL_CONTEXT_MINOR_VERSION 2
+                                                        EGL_CONTEXT_OPENGL_PROFILE_MASK
+                                                        EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT
+                                                        EGL_NONE)])))])
          (cond
            [(not ctx) (fail! (format "eglCreateContext failed (eglGetError ~x)" (eglGetError)))]
            [else
@@ -248,25 +287,27 @@
 ;; making contexts current
 
 ;; the current context, in a form `set-current!` restores
+(define (uses-egl?) (or (eq? platform 'egl) gles-on-android?))
+
 (define (get-current)
-  (case platform
-    [(cgl) (CGLGetCurrentContext)]
-    [(egl) (and eglGetCurrentContext
-                (let ([c (eglGetCurrentContext)])
-                  (and c (vector (eglGetCurrentDisplay) (eglGetCurrentSurface EGL_DRAW)
-                                 (eglGetCurrentSurface EGL_READ) c))))]
+  (cond
+    [(eq? platform 'cgl) (CGLGetCurrentContext)]
+    [(uses-egl?) (and eglGetCurrentContext
+                       (let ([c (eglGetCurrentContext)])
+                         (and c (vector (eglGetCurrentDisplay) (eglGetCurrentSurface EGL_DRAW)
+                                        (eglGetCurrentSurface EGL_READ) c))))]
     [else #f]))
 
 (define (make-current! ctx)
-  (case platform
-    [(cgl) (zero? (CGLSetCurrentContext ctx))]
-    [(egl) (eglMakeCurrent egl-display egl-surface egl-surface ctx)]
+  (cond
+    [(eq? platform 'cgl) (zero? (CGLSetCurrentContext ctx))]
+    [(uses-egl?) (eglMakeCurrent egl-display egl-surface egl-surface ctx)]
     [else #f]))
 
 (define (restore-current! prev)
-  (case platform
-    [(cgl) (void (CGLSetCurrentContext prev))]
-    [(egl) (if prev
+  (cond
+    [(eq? platform 'cgl) (void (CGLSetCurrentContext prev))]
+    [(uses-egl?) (if prev
                (void (eglMakeCurrent (vector-ref prev 0) (vector-ref prev 1) (vector-ref prev 2) (vector-ref prev 3)))
                (void (eglMakeCurrent egl-display #f #f #f)))]
     [else (void)]))
@@ -276,9 +317,16 @@
 ;; legacy 2.1 profile and Mesa's compatibility profile have)
 
 (define (gl-proc name)
-  (case platform
-    [(cgl) (get-ffi-obj name cgl-lib _fpointer (lambda () #f))]
-    [(egl) (eglGetProcAddress name)]
+  (cond
+    [(eq? platform 'cgl) (get-ffi-obj name cgl-lib _fpointer (lambda () #f))]
+    ;; gles: resolve from gl4es's own library (the libGL that sgl loads, redirected to
+    ;; gl4es's libGL.so -- see sgl-gl-lib below), not eglGetProcAddress. eglGetProcAddress
+    ;; returns the underlying GLES2 driver's entry points directly, bypassing gl4es's state
+    ;; tracking (its FBO/texture/matrix emulation), which would desync gl4es from what sgl
+    ;; and this file's FBO code actually do.
+    [gles-on-android? (with-handlers ([exn:fail? (lambda (e) #f)])
+                        (get-ffi-obj name (sgl-gl-lib) _fpointer (lambda () #f)))]
+    [(eq? platform 'egl) (eglGetProcAddress name)]
     [else #f]))
 
 (define gl-procs (make-hasheq))
@@ -353,10 +401,17 @@
 (define system-probe 'unknown)
 
 (define (system-lib-ok?)
-  (case platform
-    [(cgl) (and cgl-lib #t)]
-    [(egl) (and (egl-get-display) #t)]
+  (cond
+    [(eq? platform 'cgl) (and cgl-lib #t)]
+    [(uses-egl?) (and (egl-get-display) (sgl-gl-lib-ok?) #t)]
     [else #f]))
+
+;; for gles: the libGL sgl loads must actually be gl4es (not TinyGL, the Android default),
+;; i.e. PLT_FFI_LIB_REDIRECT (or an APK with only gl4es's libGL.so) must be in effect
+(define (sgl-gl-lib-ok?)
+  (or (not gles-on-android?)
+      (with-handlers ([exn:fail? (lambda (e) (fail! (format "cannot load the libGL that sgl uses: ~a" (exn-message e))))])
+        (and (sgl-gl-lib) #t))))
 
 ;; conf : gl-config% or #f -> an offscreen context (offscreen-gl% or tinygl-gl%), or #f
 ;; (the reason is in `gl-unavailable-reason`)

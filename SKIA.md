@@ -323,6 +323,7 @@ The context comes from a **provider**, `PLT_GL_PROVIDER`:
 |---|---|---|---|---|
 | `system` | CGL (macOS), EGL + Mesa/glvnd (Linux) | framebuffer object | blit + `glReadPixels` into the bitmap | macOS, Linux |
 | `tinygl` | marctjones/tinygl-racket (TinyGL, software GL 1.x) | memory Z-buffer | copy into the bitmap (`tglr_read`) | iOS, Android (once packaged) |
+| `gles` | EGL + ptitSeb/gl4es (translates to OpenGL ES 2) | framebuffer object | blit + `glReadPixels` into the bitmap | none (opt-in, Android only) |
 
 **system provider**
 
@@ -398,6 +399,43 @@ The context comes from a **provider**, `PLT_GL_PROVIDER`:
   magnification, `glLineWidth`. Picking (`GL_SELECT`) works. Still missing: multisampling,
   mipmaps (level 0 only), fog, line stipple, user clip planes, evaluators, more than one
   texture unit, 16-bit depth, textures resampled to 256x256 for the tuned path.
+
+**gles provider** (opt-in, Android only; racket-mobile #39, racket-gui #27 A6)
+
+* `PLT_GL_PROVIDER=gles` uses the `system` provider's EGL/FBO code (context creation,
+  framebuffer, blit + `glReadPixels` swap: same code path as Linux's `egl` case, gated by a new
+  `gles-on-android?` predicate alongside `platform 'egl` everywhere that code branches), but binds
+  to OpenGL ES 2 (`eglBindAPI(EGL_OPENGL_ES_API)`, `EGL_OPENGL_ES2_BIT`,
+  `EGL_CONTEXT_CLIENT_VERSION 2`) against the device's real EGL/GLES2 driver instead of desktop
+  OpenGL, and its GL entry points are resolved from **gl4es's own library**
+  (`ptitSeb/gl4es`, MIT), not `eglGetProcAddress`: `eglGetProcAddress` would hand back the
+  underlying GLES2 driver's raw entry points, bypassing gl4es's state tracking (its FBO/matrix/
+  texture emulation), which is exactly the code (`glGenFramebuffers`, `glBlitFramebuffer`, …) this
+  file calls to manage the offscreen surface -- so gl.rkt and gl4es would desync.
+* **Packaging.** sgl binds GL by library name, and TinyGL stays Android's default at that name
+  (`libGL.so`), so gl4es ships under a different name, `libGL4ES.so` (and `libGLU4ES.so`, GLU
+  relinked against it), alongside TinyGL in `lib/arm64-v8a` (`android/build-gl4es.sh`,
+  `android/build-apk.sh`), and `PLT_FFI_LIB_REDIRECT="libGL=…/libGL4ES.so;libGLU=…/libGLU4ES.so"`
+  is set by `racket_host.c` only when `PLT_GL_PROVIDER=gles` was requested (the `gl_provider`
+  intent extra, before the runner's first `racket/gui` require -- this file's `provider` is read at
+  module instantiation, so the redirect has to be in the environment before that).
+* **Why not just replace TinyGL.** TinyGL works everywhere (any device, the emulator with no GPU
+  passthrough) at the cost of software-rendering speed; gl4es needs a real GLES2 driver reachable
+  through EGL, which is not guaranteed on every device and is *not* guaranteed on an emulator AVD
+  unless GPU passthrough is on (`hw.gpu.enabled=yes`, `-gpu host`/`-gpu swiftshader_indirect`) --
+  with it off, EGL still succeeds against the emulator's own guest-side software GLES translator,
+  which is not the hardware path this provider exists for. `gles` is therefore opt-in, not a
+  replacement default.
+* **Unverified on real hardware as of this writing:** the pieces build and link (gl.rkt compiles;
+  gl4es's `libGL.so.1` for arm64-v8a exports every GL entry point this file's FBO/readback path
+  calls -- `glGenFramebuffers`, `glBindFramebuffer`, `glRenderbufferStorage`,
+  `glFramebufferRenderbuffer`, `glCheckFramebufferStatus`, `glBlitFramebuffer`, `glReadPixels`,
+  `glGetIntegerv`, `glBindBuffer`, `glPixelStorei`, `glIsEnabled`, no link-time `NEEDED` on
+  `libEGL`/`libGLESv2`, so gl4es resolves those itself at first use), but this repo's Pixel 7a and
+  Pixel 10 AVDs both have `hw.gpu.enabled=no` in their `config.ini`, so a device/frame-time
+  comparison against TinyGL (SKIA.md's Performance table) needs a GPU-passthrough-enabled AVD run,
+  which was not done here (see racket-mobile RESULTS.md and the #39/#27 comments for the current
+  status).
 
 ## Look and feel (design tokens, `PLT_SKIA_THEME`)
 
