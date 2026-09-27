@@ -506,7 +506,7 @@
                 (not (classic-theme?))
                 (or (equal? (list (send bg-col red) (send bg-col green) (send bg-col blue))
                             (if (dark-theme?) '(0 0 0) '(255 255 255)))))
-           (T 'field)
+           (T (if (is-enabled-to-root?) 'field 'ctrl-dis))
            bg-col))
      (define/public (get-canvas-background-for-backing) (and clear-bg? (effective-bg)))
      (define/public (get-canvas-background-for-clearing)

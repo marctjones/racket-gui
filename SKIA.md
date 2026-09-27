@@ -35,7 +35,8 @@ focus: an accessory application without Dock icon or menu bar, windows ordered i
 without becoming key; set by the live tests and the performance harness), `PLT_SKIA_TRACE=1` prints every host event as it is
 dispatched; `PLT_SKIA_CONTROL_FONT` overrides the control font face;
 `PLT_SKIA_HEADLESS_SIZE=WxH`, `PLT_SKIA_HEADLESS_SCALE` and `PLT_SKIA_DARK=1`
-configure the headless screen. GPU window surfaces (see below) are on by default
+configure the headless screen; `PLT_SKIA_THEME=system|light|dark|classic|high-contrast`
+selects the look (see Look and feel; `classic` restores the look before the design tokens). GPU window surfaces (see below) are on by default
 on iOS and off by default on macOS (measured: on macOS they cost ~0.5-1 ms per keystroke
 and ~190 MB footprint for no gain except scrolling): `PLT_SKIA_GPU=1` turns them on,
 `PLT_SKIA_GPU=0` off (CPU frames); `PLT_SKIA_GPU=1` also gives the headless host offscreen Metal frames on
@@ -62,7 +63,7 @@ racket/gui (mred/private/*.rkt, wxme)          unchanged
     dc.rkt (backing-dc% over a bitmap) item.rkt button.rkt check-box.rkt
     radio-box.rkt choice.rkt list-box.rkt message.rkt slider.rkt gauge.rkt
     menu.rkt (menu data + in-window menu bar and popup menus) popup.rkt
-    scrollbar.rkt theme.rkt (Fluent light/dark) clipboard.rkt cursor.rkt
+    scrollbar.rkt tokens.rkt theme.rkt (design tokens, light/dark/high contrast) clipboard.rkt cursor.rkt
     printer-dc.rkt procs.rkt
     host.rkt           the host interface (host<%>, host-window<%>, hevent)
     the-host.rkt       picks the host
@@ -398,6 +399,41 @@ The context comes from a **provider**, `PLT_GL_PROVIDER`:
   mipmaps (level 0 only), fog, line stipple, user clip planes, evaluators, more than one
   texture unit, 16-bit depth, textures resampled to 256x256 for the tuned path.
 
+## Look and feel (design tokens, `PLT_SKIA_THEME`)
+
+`tokens.rkt` is the only place that defines colours, type scale, spacing, corner radii,
+elevation, focus-ring geometry and motion durations (racket-skia #16, F1; the spec is section 8
+of racket-skia/plans/modern-ide.md); `theme.rkt` picks the token set for the environment and
+provides the drawing helpers (`T` colour role, `M` metric, `draw-ctrl-surface`, `draw-shadow`,
+`focus-ring`, `focus-ring-inside`, `type-font`, `motion-ms`). Every drawn control (button, check box,
+radio box, choice, list box, text field and combo field frames, slider, gauge, tab panel, group box,
+scroll bar, menu bar, menus and popups) draws from them, so they share radii (6 pt controls / 10 pt cards
+on macOS, 4 / 8 elsewhere), the depth cue (a darker bottom edge and a 1 px inner highlight; soft
+shadows under menus and slider thumbs), the 2 pt focus ring (drawn inside view-filling controls, outside
+boxes and thumbs), the hover/pressed/disabled fills and the accent colour.
+
+A token set is chosen by variant x scheme x contrast x OS:
+
+| `PLT_SKIA_THEME` | look |
+|---|---|
+| unset / `system` | modern, light or dark as the host reports (`dark-mode?`; the headless host: `PLT_SKIA_DARK=1`) |
+| `light`, `dark` | modern, scheme forced |
+| `high-contrast` | modern high-contrast palettes (black on white / white on black, accent blue / yellow, 3 pt focus ring, no soft shadows); also chosen when the host reports Increase Contrast (macOS: `accessibilityDisplayShouldIncreaseContrast`) or `PLT_SKIA_HIGH_CONTRAST=1` |
+| `classic` | the look before the tokens (Fluent, radius 4, no depth cue or shadows, 1.5 pt black focus ring), following the host's light/dark |
+
+The theme follows the system while windows are up: a watcher thread polls the host about once
+a second and repaints every window when light/dark or contrast changed (not on the headless host).
+Motion durations (menu and dialog fades) are tokens; Reduce Motion (or `PLT_SKIA_ANIMATIONS=0`) makes
+them zero. Metrics stay compatible with racket/gui's layout: control minimum sizes and text extents are
+unchanged (check boxes and radio buttons are 2 px wider and sliders 4 px longer, for their focus rings), so DrRacket and the sample
+apps lay out as before. Text fields in a dark theme use the `field` colour instead of black.
+
+`tokens.rkt` is pure and checked by `tokens-test.rkt` (every set has the same roles; text pairs meet
+WCAG 2.1 AA 4.5:1, UI pairs 3:1). `widget-gallery.rkt` draws every control in its states (normal, hover,
+pressed, focused, disabled, default, checked; a menu, a dialog): `racket widget-gallery.rkt <dir>`
+(with `PLT_SKIA_HEADLESS_SCALE=2` for retina shots) and `app-shots.rkt <dir> <name> <app>...|all` screenshot
+the 26 sample apps of racket-skia/bench-apps headlessly and report labels clipped by their boxes.
+
 ## Tests
 
 `gui-test/tests/racket/gui/skia/` (run with `raco test`): the tests require
@@ -426,6 +462,8 @@ own event loops can be driven.
 | present-cocoa-test | macOS: both ways of turning a frame into a CGImage give the same pixels; IOSurface presentation after partial updates shows exactly the frame; a Metal window's GPU frame (with a partial repaint) equals the same drawing on a CPU bitmap |
 | redraw-test | incremental redraw: changes repaint only their views' areas, and the frame equals a full redraw after label, check box, canvas, typing, relayout, list scrolling, popup and resize changes; a pasteboard% moved right after its frame is shown leaves no unpainted canvas (a discarded backing store is painted whole again) |
 | widget-bugs-test | the widget bugs racket-skia's old gallery toolkit had (tests/BUGS.md), on the real widgets: keys on empty list boxes, choices and combo fields, PageUp/PageDown, disabled controls (keys, focus, clicks, tab strip, Tab traversal), Tab into hidden panels and other tabs' pages, a button pressed while a popup opens; no handler raises |
+| tokens-test | the design tokens: same roles in every set, WCAG contrast of the colour pairs, radii per OS, Reduce Motion zeroes durations |
+| widget-gallery-test | the widget gallery renders in light, dark, high-contrast and classic themes (window and accent pixels), and its shots (states, menu, dialog) are written |
 | metrics-test | `PLT_SKIA_METRICS`: input, frame, memory, first-frame records and the summarizer |
 | clipboard-cocoa-test | macOS: clipboard images through the host on a private pasteboard (PNG round trip, TIFF-only images from other applications, text) |
 | anim-test | `PLT_SKIA_ANIMATIONS=1`: menu and dialog fades, input during and right after them, time to visible/closed/next input |

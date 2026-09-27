@@ -59,10 +59,35 @@
     (case (car spec)
       [(module) (run-program (lambda () (dynamic-require (cadr spec) #f)) #:timeout 150)]
       [(game) (run-program (lambda () (invoke-unit (dynamic-require (cadr spec) 'game@))) #:timeout 60)]))
-  (define wait (if (equal? app "drracket") 40 4))
-  (for ([i (in-range (* 10 wait))])
-    (sleep 0.1)
-    (pump-events 1))
+  (define drracket? (equal? app "drracket"))
+  (cond
+    [drracket?
+     ;; the main window comes after the splash screen; type a program and run it
+     (let loop ([n 0])
+       (unless (or (> n 150)
+                   (for/or ([w (skia-windows)]) (regexp-match? #rx"DrRacket$" (skia-window-title w))))
+         (sleep 1)
+         (loop (add1 n))))
+     (define w (find-skia-window #rx"- DrRacket$"))
+     (define f (for/first ([t (top-level-frames es)]
+                           #:when (and (send t is-shown?) (regexp-match? #rx"^Untitled" (send t get-label))))
+                 t))
+     (when (and w f)
+       (define ecs (find-areas f (lambda (a) (is-a? a editor-canvas%))))
+       (click-area w (car ecs) 100 50)
+       (skia-type w "#lang racket/base\n;; factorial\n(define (fact n)\n  (if (zero? n) 1 (* n (fact (sub1 n)))))\n(fact 20)")
+       (skia-key w #\r #:mods (list (if (eq? (system-type) 'macosx) 'meta 'control)))
+       (define ints (send (cadr ecs) get-editor))
+       (let loop ([n 0])
+         (unless (or (> n 120) (regexp-match? #rx"\n2432902008176640000\n" (send ints get-text)))
+           (sleep 0.5)
+           (pump-events)
+           (loop (add1 n)))))
+     (for ([i (in-range 20)]) (sleep 0.1) (pump-events 1))]
+    [else
+     (for ([i (in-range 40)])
+       (sleep 0.1)
+       (pump-events 1))])
   (define ws (filter (lambda (w) (not (memq w before))) (skia-windows)))
   (for ([w (in-list ws)] [i (in-naturals 1)])
     (skia-save-png w (build-path dir (format "~a-~a-~a.png" name app i))))
@@ -74,7 +99,10 @@
   (flush-output))
 
 (module+ main
-  (define args (vector->list (current-command-line-arguments)))
+  ;; (arguments come from APP_SHOTS_ARGS when set: racket/gui on macOS hands command-line
+  ;; arguments to the application-file-handler, and DrRacket opens them as documents)
+  (define args (let ([e (getenv "APP_SHOTS_ARGS")])
+                 (if e (regexp-split #rx" +" e) (vector->list (current-command-line-arguments)))))
   (define dir (car args))
   (define name (cadr args))
   (make-directory* dir)

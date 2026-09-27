@@ -52,11 +52,12 @@
 
     (define/private (draw dc w h)
       ;; Fluent style: the track only shows when there is something to scroll
-      (when (and enabled? (positive? range))
+      ;; (modern look: the track appears when the pointer is over the bar or the thumb is dragged)
+      (when (and enabled? (positive? range) (or (classic-theme?) hover? drag))
         (fill-rect dc 0 0 w h (T 'scroll-track)))
       (when (and enabled? (positive? range))
         (define-values (ts tl) (thumb))
-        (define t (if (or hover? drag) 6 4))
+        (define t (if (or hover? drag) (M 'scrollbar-thumb-hot) (M 'scrollbar-thumb)))
         (if vertical?
             (fill-rrect dc (- w t 3) (+ ts 2) t (max 0 (- tl 4)) (/ t 2) (T 'scroll-thumb))
             (fill-rrect dc (+ ts 2) (- h t 3) (max 0 (- tl 4)) t (/ t 2) (T 'scroll-thumb)))))
