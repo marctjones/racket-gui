@@ -8,16 +8,18 @@
 ;; never held back while it runs (a menu that fades out has already given up the input; a
 ;; dialog that fades in takes its input at once).
 (require racket/class
-         "the-host.rkt")
+         "the-host.rkt"
+         "theme.rkt")
 
 (provide (protect-out animations-on?
                       animate!
                       MENU-IN-MS MENU-OUT-MS DIALOG-IN-MS DIALOG-OUT-MS))
 
-(define MENU-IN-MS 120)
-(define MENU-OUT-MS 100)
-(define DIALOG-IN-MS 150)
-(define DIALOG-OUT-MS 120)
+;; durations are motion tokens (tokens.rkt); Reduce Motion turns animations off (below)
+(define MENU-IN-MS (M 'motion-menu-in))
+(define MENU-OUT-MS (M 'motion-menu-out))
+(define DIALOG-IN-MS (M 'motion-dialog-in))
+(define DIALOG-OUT-MS (M 'motion-dialog-out))
 
 (define on?
   (let ([v (getenv "PLT_SKIA_ANIMATIONS")])

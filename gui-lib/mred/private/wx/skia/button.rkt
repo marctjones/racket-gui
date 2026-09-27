@@ -10,9 +10,9 @@
 (provide (protect-out button%
                       core-button%))
 
-(define MIN-BUTTON-WIDTH 72)
-(define H-PAD 16)
-(define V-PAD 7)
+(define (MIN-BUTTON-WIDTH) (M 'button-min-width))
+(define (H-PAD) (M 'button-pad-x))
+(define (V-PAD) (M 'button-pad-y))
 
 (defclass core-button% item%
   (init parent cb label x y w h style font
@@ -30,8 +30,8 @@
   (define/private (preferred-size)
     (define-values (lw lh) (label-size lbl init-font))
     (if (string? lbl)
-        (values (max MIN-BUTTON-WIDTH (+ lw (* 2 H-PAD)))
-                (max 24 (+ lh (* 2 V-PAD))))
+        (values (max (MIN-BUTTON-WIDTH) (+ lw (* 2 (H-PAD))))
+                (max 24 (+ lh (* 2 (V-PAD)))))
         (values (+ lw 12) (+ lh 10))))
 
   (define-values (pw ph) (preferred-size))
@@ -83,12 +83,17 @@
       (if accent?
           (T (cond [(not en) 'accent-dis] [down 'accent-press] [hov 'accent-hover] [else 'accent]))
           (T (cond [(not en) 'ctrl-dis] [down 'ctrl-press] [hov 'ctrl-hover] [else 'ctrl]))))
-    (fill-rrect dc 0 0 w h 4 fill)
-    (unless accent? (stroke-rrect dc 0 0 w h 4 (T 'ctrl-border)))
+    (define r (M 'radius-ctrl))
+    (define raised? (and en (not down)))
+    (cond
+      [accent? (draw-ctrl-surface dc 0 0 w h r fill #f
+                                  #:edge (and raised? (T 'accent-edge)) #:highlight? raised?)]
+      [else (draw-ctrl-surface dc 0 0 w h r fill (T 'ctrl-border)
+                               #:edge (and raised? (T 'ctrl-edge)) #:highlight? raised?)])
     (draw-label dc lbl 0 0 w h
                 (T (cond [(not en) 'text-dis] [accent? 'on-accent] [else 'text]))
                 (get-control-font))
-    (when (show-focus?) (focus-ring dc 1 1 (- w 2) (- h 2) 4)))
+    (when (show-focus?) (focus-ring-inside dc w h r)))
 
   (define/override (handle-mouse m)
     (super handle-mouse m)

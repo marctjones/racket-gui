@@ -18,11 +18,13 @@
 
 (define ITEM-H 28)
 (define PAD 4)
+;; room around a popup for its shadow (0 in the classic look)
+(define (shadow-margin) (inexact->exact (round (M 'elev-menu))))
 
 (define popup%
   (class object%
     (init-field surface)
-    (field [view (new view% [draw-proc (lambda (dc w h) (draw dc w h))])])
+    (field [view (new view% [draw-proc (lambda (dc w h) (paint dc w h))])])
     (super-new)
     (send view set-clips? #t)
 
@@ -38,7 +40,8 @@
       (define ny (if (> (+ y h) rh)
                      (max 0 (- rh h))
                      y))
-      (send view set-frame nx ny (min w rw) (min h rh))
+      (define sh (shadow-margin))
+      (send view set-frame (- nx sh) (- ny sh) (+ (min w rw) (* 2 sh)) (+ (min h rh) (* 2 sh)))
       (send root add-subview view)
       (set! open? #t)
       (send surface push-popup this)
@@ -65,15 +68,37 @@
 
     (define/public (on-close) (void))
 
+    ;; the popup's own rectangle is inset by the shadow margin in its view
+    (define/public (inner-width) (- (send view get-width) (* 2 (shadow-margin))))
+    (define/public (inner-height) (- (send view get-height) (* 2 (shadow-margin))))
+    (define/public (inner-to-root)
+      (send view to-root (shadow-margin) (shadow-margin)))
+
+    (define/private (paint dc w h)
+      (define sh (shadow-margin))
+      (cond
+        [(zero? sh) (draw dc w h)]
+        [else
+         (define iw (- w (* 2 sh)))
+         (define ih (- h (* 2 sh)))
+         (draw-shadow dc sh sh iw ih (M 'radius-menu) sh 1.0)
+         (define old (send dc get-transformation))
+         (send dc translate sh sh)
+         (draw dc iw ih)
+         (send dc set-transformation old)]))
+
     (define/public (draw dc w h)
-      (fill-rrect dc 0 0 w h 6 (T 'menu))
-      (stroke-rrect dc 0 0 w h 6 (T 'menu-border)))
+      (define r (M 'radius-menu))
+      (fill-rrect dc 0 0 w h r (T 'menu))
+      (stroke-rrect dc 0 0 w h r (T 'menu-border)))
 
     ;; e is an hevent in root coordinates
     (define/public (handle-mouse e)
-      (define-values (lx ly) (send view from-root (hevent-x e) (hevent-y e)))
-      (define inside? (and (<= 0 lx) (< lx (send view get-width))
-                           (<= 0 ly) (< ly (send view get-height))))
+      (define-values (lx0 ly0) (send view from-root (hevent-x e) (hevent-y e)))
+      (define lx (- lx0 (shadow-margin)))
+      (define ly (- ly0 (shadow-margin)))
+      (define inside? (and (<= 0 lx) (< lx (inner-width))
+                           (<= 0 ly) (< ly (inner-height))))
       (if inside?
           (mouse-inside (hevent-kind e) lx ly e)
           (mouse-outside (hevent-kind e) e)))
@@ -91,7 +116,7 @@
   (class popup%
     (init-field items on-select [selected #f] [font control-font])
     (inherit-field view)
-    (inherit close)
+    (inherit close inner-height)
     (define hot (or selected 0))
     (define top 0)          ; first visible item
     (define chosen #f)
@@ -99,7 +124,7 @@
     (super-new)
 
     (define/private (visible-count)
-      (max 1 (quotient (- (send view get-height) (* 2 PAD)) ITEM-H)))
+      (max 1 (quotient (- (inner-height) (* 2 PAD)) ITEM-H)))
 
     (define/override (draw dc w h)
       (super draw dc w h)
@@ -108,7 +133,7 @@
             #:when (<= top i (+ top (visible-count) -1)))
         (define y (+ PAD (* (- i top) ITEM-H)))
         (when (= i hot)
-          (fill-rrect dc 4 y (- w 8) ITEM-H 4 (T 'sub-hover)))
+          (fill-rrect dc 4 y (- w 8) ITEM-H (M 'radius-item) (T 'sub-hover)))
         (when (and selected (= i selected))
           (fill-rrect dc 4 (+ y 8) 3 (- ITEM-H 16) 1.5 (T 'accent)))
         (draw-text-in dc s 14 (+ y (/ (- ITEM-H (let-values ([(tw th td ta) (text-size s font)]) th)) 2))

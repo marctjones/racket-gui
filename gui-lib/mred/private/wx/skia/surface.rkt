@@ -27,6 +27,26 @@
 (provide (protect-out surface%
                       render-view-tree))
 
+;; The theme follows the system's appearance (light/dark, contrast) while windows are up: a
+;; watcher thread polls the host about once a second and repaints every window when the
+;; token set changed (not on the headless host, which never changes: PLT_SKIA_DARK is
+;; read once; tests call `refresh-theme!` themselves).
+(define live-surfaces (make-weak-hasheq))
+(define theme-watcher #f)
+(define watcher-custodian (current-custodian))
+(define (start-theme-watcher!)
+  (unless (or (eq? host-kind 'headless)
+              (and theme-watcher (not (thread-dead? theme-watcher))))
+    (parameterize ([current-custodian watcher-custodian])
+      (set! theme-watcher
+            (thread (lambda ()
+                      (let loop ()
+                        (sleep 1.5)
+                        (when (poll-theme!)
+                          (for ([s (in-list (hash-keys live-surfaces))])
+                            (send s invalidate)))
+                        (loop))))))))
+
 (define surface%
   (class object%
     (init-field frame            ; the wx frame%/dialog%
@@ -36,6 +56,8 @@
     (super-new)
 
     (send root set-surface! this)
+    (hash-set! live-surfaces this #t)
+    (start-theme-watcher!)
 
     ;; host windows may report events while being created; ignore those
     (define ready? #f)

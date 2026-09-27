@@ -1,0 +1,85 @@
+#lang racket/base
+;; Headless screenshots of the 26 sample apps (racket-skia/bench-apps/apps.txt) and a
+;; clipped-label check: every window an app shows is saved as
+;; <dir>/<name>-<app>-<n>.png, and any button, check box, message or choice whose
+;; box is smaller than its label is reported as "CLIP".
+;;
+;;   racket app-shots.rkt <out-dir> <name> <app> ...      (or "all")
+;;   PLT_SKIA_DARK=1 / PLT_SKIA_THEME=classic|light|dark select the look
+(require "harness.rkt"
+         racket/class
+         racket/gui/base
+         racket/list
+         racket/path
+         racket/runtime-path
+         racket/unit
+         racket/file
+         (only-in mred/private/wx/skia/theme label-size control-font))
+
+(define-runtime-path samples "samples")
+(define (sample . p) (apply build-path samples p))
+(define (game name [file name]) (list 'game `(lib ,(format "games/~a/~a.rkt" name file))))
+(define apps
+  (hash "hello" (list 'module (sample "hello.rkt"))
+        "form" (list 'module (sample "form.rkt"))
+        "canvas" (list 'module (sample "canvas.rkt"))
+        "notepad" (list 'module (sample "apps" "notepad.rkt"))
+        "pict" (list 'module (sample "apps" "pict-canvas.rkt"))
+        "bigbang" (list 'module (sample "apps" "bigbang-counter.rkt"))
+        "slideshow" (list 'module (sample "apps" "slides.rkt"))
+        "plot" (list 'module (sample "apps" "plot-frame.rkt"))
+        "mines" (game "mines") "same" (game "same") "lights-out" (game "lights-out")
+        "blackjack" (game "blackjack") "aces" (game "aces") "spider" (game "spider")
+        "memory" (game "memory") "gofish" (game "gofish") "crazy8s" (game "crazy8s")
+        "ginrummy" (game "ginrummy") "gcalc" (game "gcalc") "paint-by-numbers" (game "paint-by-numbers")
+        "parcheesi" (game "parcheesi") "pousse" (game "pousse") "slidey" (game "slidey" "slidey-main")
+        "chat-noir" (game "chat-noir" "chat-noir-unit")
+        "tally-maze" (list 'game '(lib "games/tally-maze/game.rkt"))
+        "drracket" (list 'module 'drracket)))
+(define all-apps
+  '("hello" "form" "canvas" "notepad" "pict" "bigbang" "slideshow" "plot" "mines" "same" "lights-out"
+    "blackjack" "aces" "spider" "memory" "gofish" "crazy8s" "ginrummy" "gcalc" "paint-by-numbers"
+    "parcheesi" "pousse" "slidey" "chat-noir" "tally-maze" "drracket"))
+
+(define (clip-check app f)
+  (for ([a (in-list (find-areas f (lambda (a) (or (is-a? a button%) (is-a? a check-box%)
+                                                  (is-a? a message%) (is-a? a choice%)))))]
+        #:when (and (send a is-shown?) (string? (send a get-label))))
+    (define-values (lw lh) (label-size (send a get-label) control-font))
+    (define need-w (cond [(is-a? a check-box%) (+ lw 26)] [(is-a? a choice%) 0] [else (- lw 1)]))
+    (when (or (< (send a get-width) need-w) (< (send a get-height) (- lh 2)))
+      (printf "CLIP ~a: ~a ~s box ~ax~a label ~ax~a\n" app (cond [(is-a? a button%) "button"] [(is-a? a check-box%) "check-box"] [(is-a? a choice%) "choice"] [else "message"]) (send a get-label)
+              (send a get-width) (send a get-height) (round lw) (round lh)))))
+(define (send-class-name a) (object-name a))
+
+(define (run-app app dir name)
+  (define spec (hash-ref apps app))
+  (define before (skia-windows))
+  (define es
+    (case (car spec)
+      [(module) (run-program (lambda () (dynamic-require (cadr spec) #f)) #:timeout 150)]
+      [(game) (run-program (lambda () (invoke-unit (dynamic-require (cadr spec) 'game@))) #:timeout 60)]))
+  (define wait (if (equal? app "drracket") 40 4))
+  (for ([i (in-range (* 10 wait))])
+    (sleep 0.1)
+    (pump-events 1))
+  (define ws (filter (lambda (w) (not (memq w before))) (skia-windows)))
+  (for ([w (in-list ws)] [i (in-naturals 1)])
+    (skia-save-png w (build-path dir (format "~a-~a-~a.png" name app i))))
+  (for ([f (in-list (top-level-frames es))] #:when (send f is-shown?))
+    (clip-check app f))
+  (for ([w (in-list ws)]) (skia-close w))
+  (pump-events)
+  (printf "~a: ~a window(s)\n" app (length ws))
+  (flush-output))
+
+(module+ main
+  (define args (vector->list (current-command-line-arguments)))
+  (define dir (car args))
+  (define name (cadr args))
+  (make-directory* dir)
+  (define which (let ([l (cddr args)]) (if (equal? l '("all")) all-apps l)))
+  (for ([app which])
+    (with-handlers ([exn:fail? (lambda (e) (printf "~a: ERROR ~a\n" app (exn-message e)))])
+      (run-app app dir name)))
+  (exit 0))

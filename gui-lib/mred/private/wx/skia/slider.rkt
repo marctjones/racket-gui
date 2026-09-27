@@ -10,8 +10,10 @@
 
 (provide (protect-out slider%))
 
-(define THUMB 18)
-(define TRACK 4)
+(define (THUMB) (M 'slider-thumb))
+(define (TRACK) (M 'slider-track))
+;; room at each end of the track for the thumb's focus ring
+(define (PADX) (if (classic-theme?) 0 (M 'focus-width)))
 
 (defclass slider% item%
   (init parent cb
@@ -42,8 +44,8 @@
 
   (define-values (pw ph)
     (if vert?
-        (values (max THUMB msg-w) (+ 100 (if plain? 0 (+ 4 msg-h))))
-        (values (+ 100 msg-w) (max (+ THUMB 4) msg-h))))
+        (values (max (+ (THUMB) (* 2 (PADX))) msg-w) (+ 100 (if plain? 0 (+ 4 msg-h))))
+        (values (+ 100 msg-w (* 2 (PADX))) (max (+ (THUMB) 4) msg-h))))
 
   (super-new [parent parent]
              [view (make-item-view x y (max (or w 0) pw) ph)]
@@ -68,8 +70,8 @@
   ;; track geometry along the main axis: start, length
   (define/private (track-span w h)
     (if vert?
-        (values (/ THUMB 2) (max 1 (- h THUMB (if plain? 0 (+ 4 msg-h)))))
-        (values (/ THUMB 2) (max 1 (- w THUMB msg-w)))))
+        (values (+ (PADX) (/ (THUMB) 2)) (max 1 (- h (THUMB) (* 2 (PADX)) (if plain? 0 (+ 4 msg-h)))))
+        (values (+ (PADX) (/ (THUMB) 2)) (max 1 (- w (THUMB) (* 2 (PADX)) msg-w)))))
 
   (define/private (fraction v)
     (if (= slider-hi slider-lo)
@@ -87,22 +89,22 @@
     (define-values (s l) (track-span w h))
     (define p (thumb-pos w h))
     (define acc (T (if en 'accent 'accent-dis)))
-    (define rail (T (if en 'ctrl-border-strong 'ctrl-border)))
+    (define rail (T (if (classic-theme?) (if en 'ctrl-border-strong 'ctrl-border) 'track)))
     (cond
       [vert?
-       (define cx (/ (max THUMB msg-w) 2))
-       (fill-rrect dc (- cx (/ TRACK 2)) s TRACK l 2 rail)
+       (define cx (/ (max (+ (THUMB) (* 2 (PADX))) msg-w) 2))
+       (fill-rrect dc (- cx (/ (TRACK) 2)) s (TRACK) l 2 rail)
        (if up?
-           (fill-rrect dc (- cx (/ TRACK 2)) p TRACK (- (+ s l) p) 2 acc)
-           (fill-rrect dc (- cx (/ TRACK 2)) s TRACK (- p s) 2 acc))
+           (fill-rrect dc (- cx (/ (TRACK) 2)) p (TRACK) (- (+ s l) p) 2 acc)
+           (fill-rrect dc (- cx (/ (TRACK) 2)) s (TRACK) (- p s) 2 acc))
        (draw-thumb dc cx p en)
        (unless plain?
-         (draw-text-centered dc (number->string value) 0 (+ s l (/ THUMB 2) 4) w msg-h
+         (draw-text-centered dc (number->string value) 0 (+ s l (/ (THUMB) 2) 4) w msg-h
                              (T (if en 'text 'text-dis)) (get-control-font)))]
       [else
        (define cy (/ h 2))
-       (fill-rrect dc s (- cy (/ TRACK 2)) l TRACK 2 rail)
-       (fill-rrect dc s (- cy (/ TRACK 2)) (- p s) TRACK 2 acc)
+       (fill-rrect dc s (- cy (/ (TRACK) 2)) l (TRACK) 2 rail)
+       (fill-rrect dc s (- cy (/ (TRACK) 2)) (- p s) (TRACK) 2 acc)
        (draw-thumb dc p cy en)
        (unless plain?
          (define-values (tw th td ta) (text-size (number->string value) (get-control-font)))
@@ -110,15 +112,16 @@
                        (T (if en 'text 'text-dis)) (get-control-font)))]))
 
   (define/private (draw-thumb dc cx cy en)
-    (define r (/ THUMB 2))
-    (send dc set-pen (make-pen #:color (T 'ctrl-border) #:width 1))
-    (send dc set-brush (make-brush #:color (T 'ctrl)))
-    (send dc draw-ellipse (- cx r) (- cy r) THUMB THUMB)
+    (define r (/ (THUMB) 2))
+    (when en (draw-shadow dc (- cx r) (- cy r) (THUMB) (THUMB) r (M 'elev-ctrl) 0.9))
+    (send dc set-pen (make-pen #:color (T (if (classic-theme?) 'ctrl-border 'ctrl-border-strong)) #:width 1))
+    (send dc set-brush (make-brush #:color (T (if en 'ctrl 'ctrl-dis))))
+    (send dc draw-ellipse (+ (- cx r) 0.5) (+ (- cy r) 0.5) (- (THUMB) 1) (- (THUMB) 1))
     (define ir (if (or dragging? (is-hover?)) 6 5))
     (send dc set-pen (make-pen #:style 'transparent))
     (send dc set-brush (make-brush #:color (T (if en 'accent 'accent-dis))))
     (send dc draw-ellipse (- cx ir) (- cy ir) (* 2 ir) (* 2 ir))
-    (when (show-focus?) (focus-ring dc (- cx r) (- cy r) THUMB THUMB r)))
+    (when (show-focus?) (focus-ring dc (- cx r) (- cy r) (THUMB) (THUMB) r)))
 
   (define/private (value-at m)
     (define v (get-view))

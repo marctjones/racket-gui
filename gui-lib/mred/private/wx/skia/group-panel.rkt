@@ -26,8 +26,8 @@
     (new view% [x (max 0 (or x 0))] [y (max 0 (or y 0))]
          [w (max (+ 1 (* 2 PAD)) w)] [h (max (+ 1 top (* 2 PAD)) h)]
          [draw-proc (lambda (dc w h)
-                      (fill-rrect dc 0 top w (- h top) 6 (T 'card))
-                      (stroke-rrect dc 0 top w (- h top) 6 (T 'card-border))
+                      (fill-rrect dc 0 top w (- h top) (M 'radius-card) (T 'card))
+                      (stroke-rrect dc 0 top w (- h top) (M 'radius-card) (T 'card-border))
                       (when lbl
                         (draw-text-in dc lbl 2 0 (T 'text) control-font-bold)))]))
   (define content (new view%))

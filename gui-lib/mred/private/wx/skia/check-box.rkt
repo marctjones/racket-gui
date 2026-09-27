@@ -9,8 +9,10 @@
 
 (provide (protect-out check-box%))
 
-(define BOX 18)
-(define GAP 8)
+(define (BOX) (M 'box-size))
+(define (GAP) (M 'box-gap))
+;; left margin of the box: room for the focus ring, which is drawn outside it
+(define (X0) (if (classic-theme?) 1 (add1 (M 'focus-width))))
 
 (defclass check-box% item%
   (init parent cb label x y w h style font)
@@ -22,8 +24,8 @@
   (define value #f)
 
   (define-values (lw lh) (label-size lbl init-font))
-  (define pw (+ BOX GAP lw 2))
-  (define ph (max (+ BOX 4) (+ lh 4)))
+  (define pw (+ (X0) (BOX) (GAP) lw 1))
+  (define ph (max (+ (BOX) 4) (+ lh 4)))
 
   (super-new [parent parent]
              [view (make-item-view x y (max w pw) (max h ph))]
@@ -45,19 +47,24 @@
 
   (define/override (draw-control dc w h)
     (define en (is-enabled-to-root?))
-    (define by (/ (- h BOX) 2))
+    (define BOX* (BOX))
+    (define x0 (X0))
+    (define r (M 'radius-box))
+    (define by (/ (- h BOX*) 2))
     (define down (and (is-pressed?) (is-hover?)))
     (cond
       [value
-       (fill-rrect dc 1 by BOX BOX 4
-                   (T (cond [(not en) 'accent-dis] [down 'accent-press] [(is-hover?) 'accent-hover] [else 'accent])))
-       (draw-check-mark dc 1 by BOX (T 'on-accent))]
+       (define f (T (cond [(not en) 'accent-dis] [down 'accent-press] [(is-hover?) 'accent-hover] [else 'accent])))
+       (draw-ctrl-surface dc x0 by BOX* BOX* r f #f #:edge #f #:highlight? #f)
+       (draw-check-mark dc x0 by BOX* (T (if en 'on-accent 'card)))]
       [else
-       (fill-rrect dc 1 by BOX BOX 4 (T (cond [(not en) 'ctrl-dis] [down 'ctrl-press] [(is-hover?) 'ctrl-hover] [else 'ctrl])))
-       (stroke-rrect dc 1 by BOX BOX 4 (T (if en 'ctrl-border-strong 'text-dis)))])
-    (draw-label dc lbl (+ BOX GAP 1) 0 (- w BOX GAP 1) h (T (if en 'text 'text-dis)) (get-control-font)
+       (draw-ctrl-surface dc x0 by BOX* BOX* r
+                          (T (cond [(not en) 'ctrl-dis] [down 'ctrl-press] [(is-hover?) 'ctrl-hover] [else (if (classic-theme?) 'ctrl 'field)]))
+                          (T (if en 'ctrl-border-strong 'text-dis))
+                          #:edge #f #:highlight? #f)])
+    (draw-label dc lbl (+ x0 BOX* (GAP)) 0 (- w x0 BOX* (GAP)) h (T (if en 'text 'text-dis)) (get-control-font)
                 #:align 'left)
-    (when (show-focus?) (focus-ring dc 1 by BOX BOX 4)))
+    (when (show-focus?) (focus-ring dc x0 by BOX* BOX* r)))
 
   (define/override (handle-mouse m)
     (super handle-mouse m)

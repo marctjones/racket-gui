@@ -204,7 +204,7 @@
                 [bar #f]              ; the menu-bar% that opened this one, if any
                 [on-closed void])
     (inherit-field view surface)
-    (inherit close open)
+    (inherit close open inner-to-root inner-width)
     (super-new)
 
     (define hot #f)          ; index into rows
@@ -242,7 +242,7 @@
            (define it (mitem-item r))
            (define en (item-enabled? r))
            (when (and (eqv? i hot) en)
-             (fill-rrect dc 4 y (- w 8) MI-H 4 (T 'sub-hover)))
+             (fill-rrect dc 4 y (- w 8) MI-H (M 'radius-item) (T 'sub-hover)))
            (define lbl (send it get-label))
            (define fg (T (if en 'text 'text-dis)))
            (define-values (tw th td ta) (text-size "Xy"))
@@ -282,10 +282,10 @@
     (define/private (open-child i)
       (define r (list-ref rows i))
       (define sub (send (mitem-item r) get-submenu))
-      (define-values (ox oy) (send view to-root 0 0))
+      (define-values (ox oy) (inner-to-root))
       (define p (new menu-popup% [surface surface] [menu sub] [parent-popup this] [bar bar]))
       (set! child p)
-      (send p open (+ ox (send view get-width) -4) (+ oy (row-y i) (- MPAD))
+      (send p open (+ ox (inner-width) -4) (+ oy (row-y i) (- MPAD))
             (send p width) (send p height)))
 
     (define/public (close-self)
@@ -465,7 +465,7 @@
           [i (in-naturals)])
       (define en (unbox (cddr m)))
       (when (or (eqv? i open-index) (and (eqv? i hot) en))
-        (fill-rrect dc (car sp) 3 (cadr sp) (- h 6) 4
+        (fill-rrect dc (car sp) 3 (cadr sp) (- h 6) (M 'radius-item)
                     (T (if (eqv? i open-index) 'sub-press 'sub-hover))))
       (define-values (tw th td ta) (text-size "Xy"))
       (draw-text-in dc (clean-label (cadr m)) (+ (car sp) 10) (/ (- h th) 2)

@@ -113,10 +113,11 @@
 
   (define/override (draw-control dc w h)
     (define en (is-enabled-to-root?))
-    (fill-rrect dc 0 0 w h 4 (T (if en 'field 'ctrl-dis)))
+    (define rr (M 'radius-ctrl))
+    (fill-rrect dc 0 0 w h rr (T (if en 'field 'ctrl-dis)))
     (define spans (column-spans))
     (when headers?
-      (fill-rect dc 1 1 (- w 2) (- hdr-h 1) (T 'ctrl))
+      (fill-rect dc 1 1 (- w 2) (- hdr-h 1) (T (if (classic-theme?) 'ctrl 'card-alt)))
       (draw-line dc 1 (- hdr-h 0.5) (- w 1) (- hdr-h 0.5) (T 'ctrl-border))
       (for ([sp (in-list spans)])
         (define-values (c cx cw) (apply values sp))
@@ -130,10 +131,10 @@
       (define ry (+ hdr-h 1 (* (- r top) row-h)))
       (define sel? (hash-ref selected r #f))
       (when sel?
-        (fill-rrect dc 3 ry (- cw 4) row-h 4 (T 'sel))
+        (fill-rrect dc 3 ry (- cw 4) row-h (M 'radius-item) (T 'sel))
         (fill-rrect dc 3 (+ ry 6) 3 (- row-h 12) 1.5 (T (if en 'accent 'accent-dis))))
       (when (and (eqv? r anchor) (has-keyboard-focus?) allow-multi?)
-        (stroke-rrect dc 3 ry (- cw 4) row-h 4 (T 'focus)))
+        (stroke-rrect dc 3 ry (- cw 4) row-h (M 'radius-item) (T 'focus)))
       (for ([sp (in-list spans)])
         (define-values (c cx cwidth) (apply values sp))
         (define top-y (max (+ hdr-h 1) ry))
@@ -141,7 +142,7 @@
                         (lambda ()
                           (draw-text-in dc (list-ref (list-ref itemss c) r) (+ cx 10) (+ ry (/ (- row-h cth) 2))
                                         (T (if en 'text 'text-dis)) cell-font)))))
-    (stroke-rrect dc 0 0 w h 4 (T (if (has-keyboard-focus?) 'accent 'ctrl-border))))
+    (stroke-rrect dc 0 0 w h rr (T (if (has-keyboard-focus?) 'accent 'ctrl-border))))
 
   ;; ------------------------------------------------------------
   ;; input

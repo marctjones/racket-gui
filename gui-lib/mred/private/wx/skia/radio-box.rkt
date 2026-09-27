@@ -10,9 +10,11 @@
 
 (provide (protect-out radio-box%))
 
-(define DOT 18)
-(define GAP 8)
-(define SPACING 6)
+(define (DOT) (M 'box-size))
+(define (GAP) (M 'box-gap))
+(define (SPACING) (M 'row-gap))
+;; left margin of the button: room for the focus ring, which is drawn outside it
+(define (X0) (if (classic-theme?) 1 (add1 (M 'focus-width))))
 
 (defclass radio-box% item%
   (init parent cb label
@@ -40,10 +42,10 @@
       (if (= i count)
           (list->vector (reverse acc))
           (let-values ([(lw lh) (label-size (vector-ref lbls i) init-font)])
-            (define iw (+ DOT GAP lw 2))
-            (define ih (max (+ DOT 4) (+ lh 4)))
+            (define iw (+ (X0) (DOT) (GAP) lw 1))
+            (define ih (max (+ (DOT) 4) (+ lh 4)))
             (loop (add1 i)
-                  (+ pos (if horiz? (+ iw (* 2 SPACING)) (+ ih SPACING)))
+                  (+ pos (if horiz? (+ iw (* 2 (SPACING))) (+ ih (SPACING))))
                   (cons (if horiz? (list pos 0 iw ih) (list 0 pos iw ih)) acc))))))
   (define-values (pw ph)
     (for/fold ([w 0] [h 0]) ([r (in-vector rects)])
@@ -93,24 +95,28 @@
           [i (in-naturals)])
       (define ie (and en (vector-ref enabled i)))
       (define-values (rx ry rw rh) (apply values r))
-      (define dy (+ ry (/ (- rh DOT) 2)))
+      (define DOT* (DOT))
+      (define x0 (+ rx (X0)))
+      (define dy (+ ry (/ (- rh DOT*) 2)))
       (define sel? (= i selection))
       (define hov? (eqv? hot i))
-      (send dc set-pen (make-pen #:color (T (cond [(not ie) 'text-dis] [sel? 'accent] [else 'ctrl-border-strong]))
-                                 #:width 1))
+      (define pen-color
+        (T (cond [(not ie) 'text-dis] [sel? (if (classic-theme?) 'accent 'accent-edge)] [else 'ctrl-border-strong])))
+      (send dc set-pen (make-pen #:color pen-color #:width 1))
       (send dc set-brush (make-brush #:color (T (cond [(not ie) 'ctrl-dis] [sel? 'accent]
                                                       [(eqv? pressed i) 'ctrl-press]
-                                                      [hov? 'ctrl-hover] [else 'ctrl]))))
-      (send dc draw-ellipse (+ rx 1.5) (+ dy 0.5) (- DOT 1) (- DOT 1))
+                                                      [hov? 'ctrl-hover]
+                                                      [else (if (classic-theme?) 'ctrl 'field)]))))
+      (send dc draw-ellipse (+ x0 0.5) (+ dy 0.5) (- DOT* 1) (- DOT* 1))
       (when sel?
         (define r (if (or hov? (eqv? pressed i)) 4.5 4))
         (send dc set-pen (make-pen #:style 'transparent))
-        (send dc set-brush (make-brush #:color (T 'on-accent)))
-        (send dc draw-ellipse (+ rx 1 (/ DOT 2) (- r)) (+ dy (/ DOT 2) (- r)) (* 2 r) (* 2 r)))
-      (draw-label dc l (+ rx DOT GAP 1) ry (- rw DOT GAP 1) rh (T (if ie 'text 'text-dis))
+        (send dc set-brush (make-brush #:color (T (if ie 'on-accent 'text-dis))))
+        (send dc draw-ellipse (+ x0 (/ DOT* 2) (- r)) (+ dy (/ DOT* 2) (- r)) (* 2 r) (* 2 r)))
+      (draw-label dc l (+ x0 DOT* (GAP)) ry (- rw (X0) DOT* (GAP)) rh (T (if ie 'text 'text-dis))
                   (get-control-font) #:align 'left)
       (when (and (has-keyboard-focus?) (= i focus-button))
-        (focus-ring dc (+ rx 1) dy DOT DOT (/ DOT 2)))))
+        (focus-ring dc x0 dy DOT* DOT* (/ DOT* 2)))))
 
   (define/private (index-at m)
     (define x (send m get-x))

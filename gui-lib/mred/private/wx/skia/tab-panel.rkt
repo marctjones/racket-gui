@@ -78,8 +78,9 @@
   (define/private (draw-tabs dc w h)
     (define en (is-enabled-to-root?))
     (when has-border?
-      (fill-rect dc 0 TAB-H w (- h TAB-H) (T 'card))
-      (stroke-rrect dc 0 (- TAB-H 1) w (- h TAB-H -1) 0 (T 'card-border)))
+      (define r (if (classic-theme?) 0 (M 'radius-item)))
+      (fill-rrect dc 0 (- TAB-H 1) w (- h TAB-H -1) r (T 'card))
+      (stroke-rrect dc 0 (- TAB-H 1) w (- h TAB-H -1) r (T 'card-border)))
     (draw-line dc 0 (- TAB-H 0.5) w (- TAB-H 0.5) (T 'card-border))
     (for ([s (in-list items)]
           [span (in-list (tab-spans))]
@@ -88,7 +89,7 @@
       (define tw (cadr span))
       (define sel? (= i selection))
       (when (and (eqv? i hot) (not sel?))
-        (fill-rrect dc (+ tx 2) 3 (- tw 4) (- TAB-H 6) 4 (T 'sub-hover)))
+        (fill-rrect dc (+ tx 2) 3 (- tw 4) (- TAB-H 6) (M 'radius-item) (T 'sub-hover)))
       (define-values (sw sh sd sa) (text-size s (if sel? control-font-bold control-font)))
       (draw-text-in dc s (+ tx TAB-PAD) (/ (- TAB-H sh) 2)
                     (T (cond [(not en) 'text-dis] [sel? 'text] [else 'text2]))
@@ -103,7 +104,7 @@
         (fill-rrect dc (+ tx TAB-PAD) (- TAB-H 3) (- tw (* 2 TAB-PAD) (if has-close? (+ CLOSE-W 4) 0)) 3 1.5
                     (T (if en 'accent 'accent-dis))))
       (when (and sel? (has-keyboard-focus?))
-        (focus-ring dc (+ tx 2) 3 (- tw 4) (- TAB-H 6) 4))))
+        (focus-ring dc (+ tx 2) 3 (- tw 4) (- TAB-H 6) (M 'radius-item)))))
 
   (define/public (set-label i str)
     (when (< -1 i (length items))

@@ -98,20 +98,28 @@
        (cond
          [is-combo?
           (define en (is-enabled-to-root?))
-          (fill-rrect dc 0 0 w h 4 (T (if en 'field 'ctrl-dis)))
-          (stroke-rrect dc 0 0 w h 4 (T 'ctrl-border))
+          (draw-field-frame dc w h en)
           (when (has-keyboard-focus?)
             (fill-rect dc 4 (- h 2) (- w 8) 2 (T 'accent)))
           (draw-chevron dc (- w (/ COMBO-W 2) 2) (/ h 2) 9 (T (if en 'text2 'text-dis)))]
          [has-control-border?
           (define en (is-enabled-to-root?))
-          (fill-rrect dc 0 0 w h 4 (T (if en 'field 'ctrl-dis)))
-          (stroke-rrect dc 0 0 w h 4 (T 'ctrl-border))
+          (draw-field-frame dc w h en)
           (when (has-keyboard-focus?)
             (fill-rrect dc 1 (- h 2) (- w 2) 2 1 (T 'accent)))]
          [has-border?
           (stroke-rrect dc 0 0 w h 0 (T 'ctrl-border-strong))]
          [else (void)]))
+
+     ;; a text field's frame: fill, hairline border (accent when focused), and, in the
+     ;; modern look, a slightly stronger bottom edge
+     (define/private (draw-field-frame dc w h en)
+       (define r (M 'radius-ctrl))
+       (define focus? (has-keyboard-focus?))
+       (fill-rrect dc 0 0 w h r (T (if en 'field 'ctrl-dis)))
+       (stroke-rrect dc 0 0 w h r (T (if (and focus? (not (classic-theme?))) 'accent 'ctrl-border)))
+       (when (and en (not focus?) (not (classic-theme?)) (positive? (M 'edge?)))
+         (call-with-clip dc 0 (- h 1) w 1 (lambda () (stroke-rrect dc 0 0 w h r (T 'ctrl-edge))))))
 
      (define/private (draw-content cdc w h)
        (if is-gl?
@@ -245,7 +253,7 @@
          [gl-bitmap (send cdc draw-bitmap gl-bitmap 0 0)]
          [else
           ;; nothing swapped yet: the background, and one paint request
-          (fill-rect cdc 0 0 w h (or bg-col (make-object color% "black")))
+          (fill-rect cdc 0 0 w h (or (effective-bg) (make-object color% "black")))
           (unless gl-paint-queued?
             (set! gl-paint-queued? #t)
             (queue-paint))]))
@@ -489,12 +497,21 @@
      (define bg-col (make-object color% "white"))
      (define/public (get-canvas-background) (if (memq 'transparent canvas-style)
                                                 #f
-                                                bg-col))
+                                                (effective-bg)))
      (define/public (set-canvas-background col) (set! bg-col col))
-     (define/public (get-canvas-background-for-backing) (and clear-bg? bg-col))
+     ;; a text field's background is the theme's field colour: mred's default for a dark
+     ;; theme is black (white-on-black-panel-scheme?), which is harsher than the token
+     (define/private (effective-bg)
+       (if (and (or has-control-border? is-combo?)
+                (not (classic-theme?))
+                (or (equal? (list (send bg-col red) (send bg-col green) (send bg-col blue))
+                            (if (dark-theme?) '(0 0 0) '(255 255 255)))))
+           (T 'field)
+           bg-col))
+     (define/public (get-canvas-background-for-backing) (and clear-bg? (effective-bg)))
      (define/public (get-canvas-background-for-clearing)
        (and clear-bg?
-            bg-col))
+            (effective-bg)))
 
      (define/public (reject-partial-update r) #f)
 

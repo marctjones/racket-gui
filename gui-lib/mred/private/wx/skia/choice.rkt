@@ -72,9 +72,13 @@
 
   (define/override (draw-control dc w h)
     (define en (is-enabled-to-root?))
-    (fill-rrect dc 0 0 w h 4 (T (cond [(not en) 'ctrl-dis] [(is-pressed?) 'ctrl-press]
-                                      [(is-hover?) 'ctrl-hover] [else 'ctrl])))
-    (stroke-rrect dc 0 0 w h 4 (T 'ctrl-border))
+    (define r (M 'radius-ctrl))
+    (define raised? (and en (not (is-pressed?))))
+    (draw-ctrl-surface dc 0 0 w h r
+                       (T (cond [(not en) 'ctrl-dis] [(is-pressed?) 'ctrl-press]
+                                [(is-hover?) 'ctrl-hover] [else 'ctrl]))
+                       (T 'ctrl-border)
+                       #:edge (and raised? (T 'ctrl-edge)) #:highlight? raised?)
     (when (< -1 selection (vector-length items))
       (define s (vector-ref items selection))
       (define-values (tw th td ta) (text-size s (get-control-font)))
@@ -82,7 +86,7 @@
                       (lambda ()
                         (draw-text-in dc s 10 (/ (- h th) 2) (T (if en 'text 'text-dis)) (get-control-font)))))
     (draw-chevron dc (- w 16) (/ h 2) 9 (T (if en 'text2 'text-dis)))
-    (when (show-focus?) (focus-ring dc 1 1 (- w 2) (- h 2) 4)))
+    (when (show-focus?) (focus-ring-inside dc w h r)))
 
   (define/public (popup-list)
     (define s (get-surface))

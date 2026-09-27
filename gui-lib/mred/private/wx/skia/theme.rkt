@@ -1,15 +1,30 @@
 #lang racket/base
-;; The look of the self-drawn controls: Fluent light/dark colors and metrics
-;; (ported from racket-skia/gallery/ui.rkt, itself following Avalonia's Fluent
-;; theme), and small drawing helpers over racket/draw's dc<%>, so every pixel
-;; goes through racket/draw (Cairo today, Skia with the draw shim).
+;; The look of the self-drawn controls. Colours, radii, sizes, elevation, focus-ring
+;; geometry and motion come from the design tokens (tokens.rkt); this module picks the
+;; token set for the environment (PLT_SKIA_THEME, the host's appearance) and provides the
+;; drawing helpers over racket/draw's dc<%>, so every pixel goes through racket/draw
+;; (Cairo today, Skia with the draw shim).
+;;
+;;   PLT_SKIA_THEME=system      (default) modern look, light or dark as the host reports
+;;   PLT_SKIA_THEME=light|dark  modern look, forced scheme
+;;   PLT_SKIA_THEME=classic     the look before the tokens (Fluent, radius 4, no shadows)
+;;   PLT_SKIA_THEME=high-contrast   modern high-contrast palette (also: the host's setting,
+;;                              or PLT_SKIA_HIGH_CONTRAST=1)
 (require racket/class
          racket/draw
+         "tokens.rkt"
          "the-host.rkt")
 
 (provide (protect-out T
+                      M
                       dark-theme?
+                      classic-theme?
                       refresh-theme!
+                      poll-theme!
+                      theme-generation
+                      theme-description
+                      motion-ms
+                      type-font
                       control-font
                       control-font-bold
                       small-control-font
@@ -24,6 +39,9 @@
                       draw-text-in
                       draw-text-centered
                       focus-ring
+                      focus-ring-inside
+                      draw-shadow
+                      draw-ctrl-surface
                       draw-check-mark
                       draw-chevron
                       draw-label
@@ -32,51 +50,66 @@
                       call-with-clip
                       mix))
 
-(define (rgb r g b) (make-object color% r g b 1.0))
-(define (rgba a r g b) (make-object color% r g b (/ a 255.0)))
+(define (host-flag method)
+  (with-handlers ([void (lambda (e) #f)])
+    (and (object-method-arity-includes? the-host method 0)
+         (dynamic-send the-host method))))
 
-(define light
-  (hasheq 'bg (rgb #xF3 #xF3 #xF3) 'card (rgb #xFF #xFF #xFF) 'card-border (rgb #xE3 #xE3 #xE3)
-          'window-border (rgb #xA8 #xA8 #xA8)
-          'text (rgb #x1B #x1B #x1B) 'text2 (rgb #x60 #x60 #x60) 'text-dis (rgb #xA6 #xA6 #xA6)
-          'ctrl (rgb #xFD #xFD #xFD) 'ctrl-hover (rgb #xF6 #xF6 #xF6) 'ctrl-press (rgb #xEE #xEE #xEE)
-          'ctrl-dis (rgb #xF4 #xF4 #xF4) 'ctrl-border (rgb #xD2 #xD2 #xD2)
-          'ctrl-border-strong (rgb #x86 #x86 #x86)
-          'accent (rgb #x00 #x67 #xC0) 'accent-hover (rgb #x19 #x75 #xC5)
-          'accent-press (rgb #x31 #x85 #xCC) 'accent-dis (rgb #xC6 #xC6 #xC6)
-          'on-accent (rgb #xFF #xFF #xFF)
-          'menu (rgb #xFA #xFA #xFA) 'menu-border (rgb #xD6 #xD6 #xD6)
-          'sub-hover (rgba #x0D 0 0 0) 'sub-press (rgba #x18 0 0 0)
-          'sel (rgba #x55 #x00 #x67 #xC0) 'sel-solid (rgb #x00 #x67 #xC0) 'focus (rgb #x1B #x1B #x1B)
-          'shadow (rgba #x40 0 0 0) 'scrim (rgba #x55 0 0 0)
-          'scroll-thumb (rgba #x9E 0 0 0) 'scroll-track (rgba #x10 0 0 0)
-          'field (rgb #xFF #xFF #xFF)
-          'close-hover (rgb #xC4 #x2B #x1C)))
-(define dark
-  (hasheq 'bg (rgb #x20 #x20 #x20) 'card (rgb #x2B #x2B #x2B) 'card-border (rgb #x3A #x3A #x3A)
-          'window-border (rgb #x5C #x5C #x5C)
-          'text (rgb #xFF #xFF #xFF) 'text2 (rgb #xC6 #xC6 #xC6) 'text-dis (rgb #x77 #x77 #x77)
-          'ctrl (rgb #x34 #x34 #x34) 'ctrl-hover (rgb #x3B #x3B #x3B) 'ctrl-press (rgb #x2A #x2A #x2A)
-          'ctrl-dis (rgb #x2A #x2A #x2A) 'ctrl-border (rgb #x48 #x48 #x48)
-          'ctrl-border-strong (rgb #x9A #x9A #x9A)
-          'accent (rgb #x60 #xCD #xFF) 'accent-hover (rgb #x52 #xB9 #xE6)
-          'accent-press (rgb #x47 #xA5 #xCC) 'accent-dis (rgb #x47 #x47 #x47)
-          'on-accent (rgb #x00 #x00 #x00)
-          'menu (rgb #x2C #x2C #x2C) 'menu-border (rgb #x48 #x48 #x48)
-          'sub-hover (rgba #x12 255 255 255) 'sub-press (rgba #x1E 255 255 255)
-          'sel (rgba #x66 #x60 #xCD #xFF) 'sel-solid (rgb #x1F #x5F #x8F) 'focus (rgb #xFF #xFF #xFF)
-          'shadow (rgba #x70 0 0 0) 'scrim (rgba #x77 0 0 0)
-          'scroll-thumb (rgba #x9E 255 255 255) 'scroll-track (rgba #x18 255 255 255)
-          'field (rgb #x1E #x1E #x1E)
-          'close-hover (rgb #xC4 #x2B #x1C)))
+;; the token set for the environment now
+(define (compute-tokset)
+  (define v (let ([s (getenv "PLT_SKIA_THEME")]) (and s (string-downcase s))))
+  (define classic? (equal? v "classic"))
+  (define scheme
+    (cond [(equal? v "dark") 'dark]
+          [(equal? v "light") 'light]
+          [(host-flag 'dark-mode?) 'dark]
+          [else 'light]))
+  (define contrast
+    (if (or (equal? v "high-contrast")
+            (equal? (getenv "PLT_SKIA_HIGH_CONTRAST") "1")
+            (host-flag 'high-contrast?))
+        'high
+        'normal))
+  (tokens (if classic? 'classic 'modern) scheme contrast (system-type)))
 
-;; The theme follows the host's light/dark setting; it is an immutable table,
-;; re-read when the host reports an appearance change.
-(define theme (if (send the-host dark-mode?) dark light))
+(define (->color v)
+  (make-object color% (inexact->exact (round (vector-ref v 0))) (inexact->exact (round (vector-ref v 1)))
+    (inexact->exact (round (vector-ref v 2))) (vector-ref v 3)))
+
+(define (colors-of ts)
+  (for/hasheq ([(k v) (in-hash (tokset-colors ts))]) (values k (->color v))))
+
+(define ts (compute-tokset))
+(define colors (colors-of ts))
+(define generation 0)
+;; the theme follows the host's appearance; refresh-theme! re-reads it (returns #t when the
+;; token set changed); poll-theme! does so at most once a second (the surface calls it
+;; when it renders, so that a change of the system's light/dark or contrast setting shows).
 (define (refresh-theme!)
-  (set! theme (if (send the-host dark-mode?) dark light)))
-(define (T k) (hash-ref theme k))
-(define (dark-theme?) (eq? theme dark))
+  (define n (compute-tokset))
+  (cond
+    [(equal? n ts) #f]
+    [else (set! ts n) (set! colors (colors-of n)) (set! generation (add1 generation)) #t]))
+(define last-poll 0)
+(define (poll-theme!)
+  (define now (current-inexact-milliseconds))
+  (and (> (- now last-poll) 1000)
+       (begin (set! last-poll now) (refresh-theme!))))
+(define (theme-generation) generation)
+(define (theme-description)
+  (list (tokset-variant ts) (tokset-scheme ts) (tokset-contrast ts)))
+
+(define (T k) (hash-ref colors k))
+(define (M k) (metric-token ts k))
+(define (dark-theme?) (eq? (tokset-scheme ts) 'dark))
+(define (classic-theme?) (eq? (tokset-variant ts) 'classic))
+
+;; motion durations in ms, 0 with Reduce Motion (or PLT_SKIA_ANIMATIONS=0)
+(define (motion-ms key)
+  (define v (getenv "PLT_SKIA_ANIMATIONS"))
+  (cond [(equal? v "0") 0]
+        [(equal? v "1") (metric-token ts key)]
+        [else (motion-token ts key (and (host-flag 'reduce-motion?) #t))]))
 
 (define (mix c1 c2 t)
   (define (m a b) (inexact->exact (round (+ (* a (- 1 t)) (* b t)))))
@@ -223,8 +256,64 @@
         (draw-text-in dc s (+ lx (/ (- lw tw) 2)) ly color font)
         (send dc draw-bitmap bm (+ lx (/ (- lw bw) 2)) (+ ly th 2) 'solid color (send bm get-loaded-mask))])]))
 
+;; Focus ring (tokens: focus-width, colour `focus`). `focus-ring` draws it around the
+;; rectangle x y w h (radius r), outside it (the classic look: as before, 2 points out);
+;; `focus-ring-inside` draws it inside the bounds w x h of a view-filling control, with a
+;; hairline of the background colour inside so that it stays visible on accent fills.
 (define (focus-ring dc x y w h r)
-  (stroke-rrect dc (- x 2) (- y 2) (+ w 4) (+ h 4) (+ r 2) (T 'focus) 1.5))
+  (cond
+    [(classic-theme?)
+     (stroke-rrect dc (- x 2) (- y 2) (+ w 4) (+ h 4) (+ r 2) (T 'focus) 1.5)]
+    [else
+     (define fw (M 'focus-width))
+     (stroke-rrect dc (- x fw) (- y fw) (+ w (* 2 fw)) (+ h (* 2 fw)) (+ r fw) (T 'focus) fw)]))
+
+(define (focus-ring-inside dc w h r)
+  (cond
+    [(classic-theme?) (focus-ring dc 1 1 (- w 2) (- h 2) r)]
+    [else
+     (define fw (M 'focus-width))
+     (stroke-rrect dc 0 0 w h r (T 'focus) fw)
+     (stroke-rrect dc fw fw (- w (* 2 fw)) (- h (* 2 fw)) (max 0 (- r fw)) (T 'focus-gap) 1.0)]))
+
+;; Soft shadow of a rounded rectangle: `spread` points of falloff, offset down by a third
+;; of it, built from stacked translucent rounded rectangles (no blur needed, so it draws
+;; the same on every backend). `strength` scales the `shadow` colour's alpha.
+(define (draw-shadow dc x y w h r spread [strength 1.0])
+  (when (and (> spread 0) (> w 0) (> h 0) (not (zero? (send (T 'shadow) alpha))))
+    (define base (* strength (send (T 'shadow) alpha)))
+    (define n (max 1 (inexact->exact (round spread))))
+    (define dy (/ spread 3.0))
+    (send dc set-pen (make-pen #:style 'transparent))
+    (for ([k (in-range n 0 -1)])
+      ;; layer k covers `k` points beyond the box: cumulative alpha falls off quadratically
+      (define (tt d) (let ([u (- 1.0 (/ d n))]) (* u u)))
+      (define a (* base 0.6 (- (tt (sub1 k)) (tt k))))
+      (send dc set-brush (make-brush #:color (make-object color% 0 0 0 (min 1.0 a))))
+      (send dc draw-rounded-rectangle (- x k) (+ (- y k) dy) (+ w (* 2 k)) (+ h (* 2 k)) (+ r k)))))
+
+;; The surface of a control: fill, hairline border, and (modern look) a darker bottom edge
+;; and a 1 px inner highlight at the top, which give the control depth without a shadow.
+;; `edge` is a colour or #f (defaults to the ctrl-edge token).
+(define (draw-ctrl-surface dc x y w h r fill border
+                           #:edge [edge (T 'ctrl-edge)] #:highlight? [hl? #t])
+  (fill-rrect dc x y w h r fill)
+  (when border (stroke-rrect dc x y w h r border))
+  (unless (classic-theme?)
+    (when (and edge (positive? (M 'edge?)) (> h 8))
+      (call-with-clip dc x (+ y (- h 1.0)) w 1.0
+                      (lambda () (stroke-rrect dc x y w h r edge))))
+    (when (and hl? (> h 8) (> w (* 2 r)) (positive? (M 'edge?)))
+      (draw-line dc (+ x r) (+ y 1.5) (- (+ x w) r) (+ y 1.5) (T 'highlight) 1.0))))
+
+;; a type-scale role ('caption 'body 'body-strong 'subtitle 'title 'display) as a font
+(define type-fonts (make-hasheq))
+(define (type-font role)
+  (hash-ref! type-fonts role
+             (lambda ()
+               (define spec (hash-ref type-scale role (hash-ref type-scale 'body)))
+               (make-font #:size (car spec) #:face control-font-face #:family 'system
+                          #:weight (caddr spec) #:size-in-pixels? #t))))
 
 (define (draw-check-mark dc x y s color)
   ;; a check mark within the s x s box at x,y

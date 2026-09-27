@@ -45,12 +45,15 @@
     (define f (if (zero? range) 0 (/ value range)))
     (cond
       [vert?
-       (define bw 4)
+       (define bw (M 'gauge-height))
        (define x (/ (- w bw) 2))
-       (fill-rrect dc x 0 bw h 2 (T 'ctrl-border))
-       (fill-rrect dc x (* h (- 1 f)) bw (* h f) 2 (T 'accent))]
+       (fill-rrect dc x 0 bw h (/ bw 2) (T 'track))
+       (when (positive? f)
+         (fill-rrect dc x (* h (- 1 f)) bw (* h f) (/ bw 2) (T 'accent)))]
       [else
-       (define bh 4)
+       (define bh (M 'gauge-height))
        (define y (/ (- h bh) 2))
-       (fill-rrect dc 0 y w bh 2 (T 'ctrl-border))
-       (fill-rrect dc 0 y (* w f) bh 2 (T 'accent))])))
+       (fill-rrect dc 0 y w bh (/ bh 2) (T 'track))
+       ;; the fill is never narrower than its height, so that it stays a pill
+       (when (positive? f)
+         (fill-rrect dc 0 y (max (min w bh) (* w f)) bh (/ bh 2) (T 'accent)))])))

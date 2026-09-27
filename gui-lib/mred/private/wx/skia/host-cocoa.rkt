@@ -1088,6 +1088,10 @@
     ;; the system's Reduce Motion setting (read only)
     (define/public (reduce-motion?)
       (tell #:type _BOOL (tell NSWorkspace sharedWorkspace) accessibilityDisplayShouldReduceMotion))
+    ;; the system's Increase Contrast setting (read only); theme.rkt then uses the
+    ;; high-contrast token set
+    (define/public (high-contrast?)
+      (tell #:type _BOOL (tell NSWorkspace sharedWorkspace) accessibilityDisplayShouldIncreaseContrast))
     (define/public (dark-mode?)
       (define name (tell #:type _NSString (tell (tell app effectiveAppearance) name) description))
       (and name (regexp-match? #rx"Dark" name)))
