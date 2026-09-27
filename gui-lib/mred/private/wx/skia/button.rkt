@@ -93,7 +93,8 @@
       (if accent?
           (T (cond [(not en) 'accent-dis] [down 'accent-press] [hov 'accent-hover] [else 'accent]))
           (T (cond [(not en) 'ctrl-dis] [down 'ctrl-press] [hov 'ctrl-hover] [else 'ctrl]))))
-    (define r (M 'radius-ctrl))
+    ;; redesigned tier: a default (accent) button is pill-shaped (radius = half its height)
+    (define r (if (and accent? (eq? (M 'button-shape) 'pill)) (/ h 2) (M 'radius-ctrl)))
     (define raised? (and en (not down)))
     (cond
       [accent? (draw-ctrl-surface dc 0 0 w h r fill #f

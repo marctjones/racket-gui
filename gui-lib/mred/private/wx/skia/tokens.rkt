@@ -14,8 +14,24 @@
 ;;
 ;; This module is pure (no host, no drawing) so that it can be unit-tested and its palettes
 ;; checked for contrast (see contrast-ratio; tokens-test.rkt).
+;;
+;; GEOMETRY TIERS (racket-skia widget-tiers): a second axis, independent of (variant scheme
+;; contrast os) above, selected by PLT_SKIA_WIDGET_TIER (theme.rkt's `widget-tier`):
+;;   compatible (default)  today's exact metrics -- a pure rename, zero behaviour change.
+;;                          Every control's bounding box is byte-identical to what shipped
+;;                          before this axis existed (tokens-test.rkt asserts the overlay is
+;;                          empty for every variant x scheme x contrast x os).
+;;   refined                modest geometric loosening: more internal padding, slightly
+;;                          taller controls, more room between grouped controls. Not a
+;;                          redesign -- the same shapes, less cramped. NOT compatibility-
+;;                          tested; existing layouts may need adjusting (see SKIA.md).
+;;   redesigned              full geometric freedom (toggle-switch check boxes, pill default
+;;                          buttons, generous proportions); explicitly not compatibility-
+;;                          tested, nothing existing depends on it.
+;; `tier` only ever overlays *metrics*; colours are unaffected by it.
 (provide tokens
          token-variants
+         widget-tiers
          color-token
          metric-token
          color-tuple
@@ -26,7 +42,9 @@
          (struct-out tokset))
 
 ;; colors are (vector r g b a) with a in 0.0 .. 1.0; theme.rkt turns them into color%
-(struct tokset (variant scheme contrast os colors metrics) #:transparent)
+;; `tier` is appended (not inserted) so existing positional/struct-copy call sites that
+;; predate this axis keep working; it defaults to 'compatible below in `tokens`.
+(struct tokset (variant scheme contrast os colors metrics tier) #:transparent)
 
 (define (rgb r g b) (vector r g b 1.0))
 (define (rgba a r g b) (vector r g b (/ a 255.0)))
@@ -174,6 +192,11 @@
    'tab-height 34 'tab-pad 14
    'menu-item-height 28 'menu-pad 4 'menu-sep-height 9
    'scrollbar-thumb 4 'scrollbar-thumb-hot 6
+   ;; a text/combo field's inner margin (canvas.rkt draw-field-frame: control-border/combo
+   ;; x- and y-margin) and a list row's vertical padding beyond the text height
+   ;; (list-box.rkt row-h); both were literals before the tier axis (racket-skia widget-tiers)
+   ;; gave them names, at their historical values, so `compatible` is unaffected.
+   'field-pad 3 'list-row-pad 8
    ;; strokes
    'stroke 1.0 'focus-width 2.0 'focus-gap 1.0
    ;; elevation: shadow spread in points, and its alpha scale
@@ -182,7 +205,9 @@
    'motion-fast 100 'motion-menu-in 120 'motion-menu-out 100
    'motion-dialog-in 150 'motion-dialog-out 120
    ;; flags (1 = on)
-   'edge? 1 'shadows? 1))
+   'edge? 1 'shadows? 1
+   ;; shape (redesigned tier only; 'compatible and 'refined always draw the classic shapes)
+   'checkbox-style 'box 'button-shape 'rect 'field-style 'plain))
 
 (define (classic-metrics)
   (hasheq
@@ -195,11 +220,13 @@
    'tab-height 34 'tab-pad 14
    'menu-item-height 28 'menu-pad 4 'menu-sep-height 9
    'scrollbar-thumb 4 'scrollbar-thumb-hot 6
+   'field-pad 3 'list-row-pad 8
    'stroke 1.0 'focus-width 1.5 'focus-gap 0.0
    'elev-ctrl 0 'elev-menu 0 'elev-dialog 0
    'motion-fast 100 'motion-menu-in 120 'motion-menu-out 100
    'motion-dialog-in 150 'motion-dialog-out 120
-   'edge? 0 'shadows? 0))
+   'edge? 0 'shadows? 0
+   'checkbox-style 'box 'button-shape 'rect 'field-style 'plain))
 
 ;; high contrast: no soft shadows, stronger focus ring
 (define (hc-metrics os)
@@ -208,20 +235,66 @@
                                                               'stroke 1.0))])
     (hash-set h k v)))
 
+;; ---------------------------------------------------------------- widget geometry tiers
+;; PLT_SKIA_WIDGET_TIER, independent of (variant scheme contrast os). Each overlay is a set
+;; of *additive* deltas over whichever base metrics were already chosen (modern, classic or
+;; hc), applied by key; a key the overlay doesn't mention is untouched. `compatible`'s
+;; overlay is empty -- tokens-test.rkt checks that applying it changes nothing, for every
+;; variant x scheme x contrast x os, so this axis can never silently change existing output.
+;; Never overlay focus-width/stroke/elev-*/motion-*/edge?/shadows? here: those are look
+;; (classic/hc) concerns, not tier concerns, and high-contrast's stronger focus ring must
+;; survive every tier.
+(define (refined-deltas)
+  (hasheq 'ctrl-height 6 'button-min-width 8 'button-pad-x 6 'button-pad-y 3
+          'box-size 2 'box-gap 4 'row-gap 4
+          'slider-thumb 2 'slider-track 1 'gauge-height 2
+          'tab-height 6 'tab-pad 6
+          'menu-item-height 4 'menu-pad 2 'menu-sep-height 2
+          'scrollbar-thumb 1 'scrollbar-thumb-hot 1
+          'field-pad 2 'list-row-pad 6
+          'radius-ctrl 1 'radius-card 2 'radius-item 1))
+
+(define (redesigned-deltas)
+  (hasheq 'ctrl-height 14 'button-min-width 28 'button-pad-x 14 'button-pad-y 7
+          'box-size 6 'box-gap 6 'row-gap 8
+          'slider-thumb 6 'slider-track 2 'gauge-height 4
+          'tab-height 12 'tab-pad 10
+          'menu-item-height 8 'menu-pad 4 'menu-sep-height 3
+          'scrollbar-thumb 2 'scrollbar-thumb-hot 2
+          'field-pad 7 'list-row-pad 10
+          'radius-ctrl 10 'radius-card 6 'radius-item 4 'radius-box 3
+          ;; shape: overwritten (not additive) -- widgets branch on these
+          'checkbox-style 'toggle 'button-shape 'pill 'field-style 'floating-label))
+
+(define (apply-tier-overlay metrics tier)
+  (case tier
+    [(refined) (for/fold ([h metrics]) ([(k dv) (in-hash (refined-deltas))])
+                 (hash-update h k (lambda (v) (+ v dv)) 0))]
+    [(redesigned)
+     (for/fold ([h metrics]) ([(k dv) (in-hash (redesigned-deltas))])
+       (hash-set h k (if (symbol? dv) dv (+ (hash-ref h k 0) dv))))]
+    [else metrics])) ; 'compatible: no overlay
+
+(define widget-tiers '(compatible refined redesigned))
 (define token-variants '(modern classic))
 
-;; (tokens variant scheme contrast os) -> tokset
-(define (tokens variant scheme contrast os)
+;; (tokens variant scheme contrast os [#:tier tier]) -> tokset. `tier` defaults to
+;; 'compatible, which is a no-op overlay: callers that predate the widget-tiers axis
+;; (and all four positional args) get exactly what they got before it existed.
+(define (tokens variant scheme contrast os #:tier [tier 'compatible])
   (define classic? (eq? variant 'classic))
   (define hc? (and (not classic?) (eq? contrast 'high)))
   (define dark? (eq? scheme 'dark))
+  (define base-metrics
+    (cond [classic? (classic-metrics)]
+          [hc? (hc-metrics os)]
+          [else (modern-metrics os)]))
   (tokset (if classic? 'classic 'modern) (if dark? 'dark 'light) (if hc? 'high 'normal) os
           (cond [classic? (if dark? classic-dark-colors classic-light-colors)]
                 [hc? (if dark? hc-dark-colors hc-light-colors)]
                 [else (if dark? dark-colors light-colors)])
-          (cond [classic? (classic-metrics)]
-                [hc? (hc-metrics os)]
-                [else (modern-metrics os)])))
+          (apply-tier-overlay base-metrics tier)
+          tier))
 
 (define (color-tuple ts key) (hash-ref (tokset-colors ts) key))
 (define (color-token ts key) (color-tuple ts key))

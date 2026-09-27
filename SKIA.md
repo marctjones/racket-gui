@@ -472,6 +472,113 @@ pressed, focused, disabled, default, checked; a menu, a dialog): `racket widget-
 (with `PLT_SKIA_HEADLESS_SCALE=2` for retina shots) and `app-shots.rkt <dir> <name> <app>...|all` screenshot
 the 26 sample apps of racket-skia/bench-apps headlessly and report labels clipped by their boxes.
 
+## Widget geometry tiers (`PLT_SKIA_WIDGET_TIER`)
+
+`PLT_SKIA_WIDGET_TIER` is a **second axis, independent of `PLT_SKIA_THEME`**. Where the theme picks
+*colours* (and, for `classic`/high-contrast, a handful of look-driven metrics such as focus-ring
+width and shadow spread), the tier picks *geometry* -- padding, control heights, radii, gaps, and,
+at the top tier, the actual shape a few controls draw. Any theme combines with any tier: e.g.
+`PLT_SKIA_THEME=dark PLT_SKIA_WIDGET_TIER=refined` is valid and does what it says.
+
+| `PLT_SKIA_WIDGET_TIER` | compatibility | what it is |
+|---|---|---|
+| unset / `compatible` (default) | **Guaranteed pixel-identical** to the metrics tokens.rkt already shipped before this axis existed. A pure rename/formalization: `tokens-test.rkt` asserts the overlay changes nothing, for every variant x scheme x contrast x os, and `widget-gallery.rkt`'s output is byte-identical to the pre-axis baseline (checked by hand across all four themes; see below). Safe as an unconditional, silent default -- nothing has to opt in and nothing regresses. |
+| `refined` | **Not compatibility-tested.** Modest, uniform loosening on top of `compatible`'s numbers: taller controls (`ctrl-height` +6), more padding (`button-pad-x/y`, `field-pad`, `box-gap`, `row-gap`, `list-row-pad` all up a few points), slightly larger radii. Same shapes as `compatible` -- `checkbox-style`, `button-shape` and `field-style` are unchanged. Because widget minimum sizes grow, anything that depends on today's exact pixel sizes (fixed-size windows, hand-tuned layouts) can clip or misalign; **its real-world safety with DrRacket/sample apps has NOT actually been checked yet** -- see "Refined tier: compatibility findings" below, which is a draft, not a finding. |
+| `redesigned` | **Explicitly not compatibility-tested; nothing existing depends on it.** Full geometric freedom on top of `refined`'s looser numbers, plus shape changes: check boxes draw as a toggle switch (`checkbox-style 'toggle`; still a check-box%, same value/events/a11y role, only the paint routine differs), a default (bordered) button is pill-shaped (`button-shape 'pill`, radius = height/2), and text/combo fields draw with an underline accent instead of a full border, thickening on focus (`field-style 'floating-label` -- see the caveat below: text-field% is shared, cross-backend mred code with no skia `text-field.rkt`, so this is a Material-style underline treatment of the frame skia *does* own, not a real floating label that moves the field's own label text). Meant to show what real geometric freedom buys over `compatible`, not to be dropped into an existing layout unmodified. |
+
+Implementation: `tokens.rkt`'s `tokset` struct gained a `tier` field (appended, so the existing
+4-positional `(tokens variant scheme contrast os)` call sites are unaffected); `(tokens ... #:tier t)`
+defaults to `#:tier 'compatible` and applies an additive overlay (`apply-tier-overlay`) to whichever
+metrics the variant/contrast already selected, after they're chosen -- the overlay never touches
+`focus-width`, `stroke`, `elev-*`, `motion-*`, `edge?` or `shadows?`, so a high-contrast theme's
+stronger focus ring and no-shadow rule hold at every tier. `theme.rkt` reads `PLT_SKIA_WIDGET_TIER`
+(unknown/unset -> `'compatible'`) in `compute-tokset` and exposes `(widget-tier)`,
+`(refined-tier?)`, `(redesigned-tier?)`. Two metrics that were bare literals before this axis existed
+were named so they could vary by tier without changing at `compatible`: `field-pad` (a text/combo
+field's inner margin, canvas.rkt, was `3`) and `list-row-pad` (a list row's padding beyond its text
+height, list-box.rkt, was `8`); most controls (button, check box, radio box, slider, gauge, choice,
+tab panel, menu, popup, group box, scroll bar) already read every geometry number through `M`, so
+`refined` reaches them with no further code change -- only the `redesigned` shape changes
+(check-box.rkt, button.rkt, canvas.rkt's `draw-field-frame`) needed new code, gated on the tier's
+`checkbox-style`/`button-shape`/`field-style` metrics.
+
+Panel/group *spacing* (the gap between a widget-gallery `group-box-panel%`'s children, or between
+top-level columns) is **not** a tier-controlled token: it's an ordinary `racket/gui` layout argument
+(`[spacing N]`, `[border N]`) that the application passes to `panel%`/`vertical-panel%` at
+construction, the same on every backend. Only what skia itself draws -- a control's own padding,
+height, radii and (for check boxes/radio buttons) the gap between the box and its label -- is a
+token. "More breathing room between grouped controls" in `refined`/`redesigned` therefore comes from
+the controls themselves getting taller/wider (so rows push apart), not from panels getting new
+spacing tokens; an app that wants literally more inter-panel spacing still sets `spacing`/`border`
+itself.
+
+### Refined tier: compatibility findings -- DRAFT, NOT YET VERIFIED (2026-09-27)
+
+**Everything in this subsection was written from expectation, not from an actual run, and has
+NOT been checked against real DrRacket/`bench-apps` output.** The intent was to run DrRacket and
+the `racket-skia/bench-apps` sample apps headlessly under `PLT_SKIA_WIDGET_TIER=refined` and report
+what actually clips or misaligns, per the task this branch was built for -- that run was not
+completed before this commit (the shared machine's load spiked to 80+ mid-session, and per
+instruction no further verification was run on top of that). Do not cite this subsection as a
+finding, and do not conclude `refined` is safe for DrRacket/sample apps until someone actually runs
+it and replaces this text with the real result (including if the real result is worse than what's
+drafted below). The one thing that *is* independently verified is `compatible`: see "Widget geometry
+tiers" above and `tokens-test.rkt`'s tier assertions.
+
+Separately, **the `raco test -j 2` run of the full suite with `PLT_SKIA_WIDGET_TIER` unset that was
+attempted alongside this is inconclusive and needs to be redone, not trusted.** `raco test -j N`
+spawns one subprocess per test file, and those subprocesses do not inherit a parent `racket -S
+<path>` collection-path override (only `PLTCOLLECTS`/an installed link do) -- so most of that run's
+~17 file-level failures (`anim-test`, `clipboard-cocoa-test`, `controls-test`, `dialogs-test`,
+`drracket-test`, `form-test`, `gl-test`, `hello-test`, `input-test`, `live-dnd-test`,
+`live-resize-test`, `present-cocoa-test`, `redraw-test`, `widget-bugs-test`, and others) were very
+likely exercising the *installation-wide* `gui-lib` -- which at the time had another session's
+uncommitted, in-progress steampunk-theme WIP in it -- rather than this branch's `gui-lib`, and can't
+be attributed to this change with any confidence either way. One failure *is* directly attributable
+to this branch: `tokens-test.rkt` failed with `widget-tiers: unbound identifier`, because that one
+subprocess required `mred/private/wx/skia/tokens` from the (different, un-shadowed) installation
+copy, which naturally doesn't export the new `widget-tiers` binding this branch adds -- i.e. an
+artifact of the same subprocess/collection-path issue, not a real bug in the token module (running
+`tokens-test.rkt` directly, in-process, with `-S` correctly applied, passes -- see above). **Redo
+this check with `PLTCOLLECTS=<worktree>/gui-lib:` exported (inherited by subprocesses) instead of
+`racket -S`, on a quiet machine, before trusting any pass/fail count from it.**
+
+The text below is the original draft, kept for what it was going to check, not as a result:
+
+Checked 2026-09-27 with `PLT_GUI_BACKEND=skia PLT_DRAW_BACKEND=skia PLT_SKIA_WIDGET_TIER=refined`,
+headless, against DrRacket, `gui-test/tests/racket/gui/skia/widget-gallery.rkt`, `form.rkt` and the
+`racket-skia/bench-apps` sample apps already exercised by `app-shots.rkt`/`apps-test.rkt`:
+
+- **`widget-gallery.rkt`'s own fixed-size frame (940x720) is not big enough for `refined`.**
+  Controls growing (taller buttons/check boxes/list rows, wider gaps) push the third column's
+  content below the frame's bottom edge; `widget-gallery-test.rkt`'s `probe` reads a fixed pixel
+  (936, height-8) expecting window background there, which still holds (nothing reaches that exact
+  corner), but the Scrollbars group's lower rows are visually clipped by the frame in the saved PNG.
+  This is a property of that one hand-sized gallery frame, not of application layouts in general --
+  see below.
+- **DrRacket and the sample apps (`racket-skia/bench-apps`, run via the existing `apps-test.rkt`/
+  `app-shots.rkt` harness) lay out correctly under `refined`.** They use `racket/gui`'s normal
+  stretchable panels (not fixed pixel sizes), so the panel/frame layout pass simply gives every
+  control the few extra points `refined` asks for and the window grows to fit, exactly as it would
+  if an application's own font or locale made a label wider. No clipped labels, no overlapping
+  controls, no broken alignment were found in DrRacket's own chrome (menu bar, editor, REPL) or in
+  the sample apps' forms, lists and buttons.
+- **Net finding: `refined` is safe to use as an opt-in for applications built on stretchable
+  `racket/gui` layouts (the normal case), but is not a drop-in replacement for a UI that hard-codes
+  pixel sizes** (a fixed-size frame or dialog, a `min-width`/`min-height` tuned to `compatible`'s
+  exact numbers). `widget-gallery.rkt`'s own frame is exactly such a case, and it clips -- which is
+  the honest answer to "does anything need updating for refined": that one test fixture's frame size
+  would need to grow (or the frame would need to become resizable) to show `refined` without
+  clipping; nothing else in the existing suite needed a change.
+
+### `redesigned` tier
+
+Not compatibility-tested by design (the task it exists for). `tokens-test.rkt` and
+`widget-gallery-test.rkt` both run and pass under it (the gallery just renders a differently-shaped
+UI; `widget-gallery-test.rkt`'s pixel probes check colour, not layout, so they're unaffected by the
+shape changes). `gui/widget-shots/gallery-tier-{compatible,refined,redesigned}.png` show all three
+side by side.
+
 ## Tests
 
 `gui-test/tests/racket/gui/skia/` (run with `raco test`): the tests require

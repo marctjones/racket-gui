@@ -41,3 +41,47 @@
   (check-equal? (metric-token h 'elev-menu) 0)
   (check-equal? (motion-token h 'motion-menu-in #t) 0)
   (check-true (positive? (motion-token h 'motion-menu-in #f))))
+
+;; ---------------------------------------------------------------- widget geometry tiers
+;; PLT_SKIA_WIDGET_TIER (racket-skia widget-tiers): a second, independent axis. `compatible`
+;; (the default) must be a pure no-op -- every metric, for every variant x scheme x contrast
+;; x os, identical to calling `tokens` without a tier at all. This is the guarantee the
+;; whole axis rests on: it's checked directly (not just by a gallery screenshot diff) so a
+;; future change to the overlay logic that accidentally touches 'compatible fails here first.
+(check-equal? widget-tiers '(compatible refined redesigned))
+(for* ([variant '(modern classic)] [scheme '(light dark)] [contrast '(normal high)] [os '(macosx unix)])
+  (define plain (tokens variant scheme contrast os))
+  (define compat (tokens variant scheme contrast os #:tier 'compatible))
+  (define label (list variant scheme contrast os))
+  (check-equal? (tokset-metrics compat) (tokset-metrics plain)
+                (format "~a: compatible tier changes metrics" label))
+  (check-equal? (tokset-colors compat) (tokset-colors plain)
+                (format "~a: compatible tier changes colours" label))
+  (check-eq? (tokset-tier compat) 'compatible))
+
+;; refined: same kind of shapes, just roomier -- every geometry key at or above compatible's,
+;; and strictly greater for the controls the tier promises to loosen; never touches colour,
+;; strokes, elevation or motion (those are look/contrast concerns, not tier concerns).
+(let* ([base (tokens 'modern 'light 'normal 'macosx)]
+       [ref (tokens 'modern 'light 'normal 'macosx #:tier 'refined)])
+  (check-equal? (tokset-colors ref) (tokset-colors base))
+  (for ([k '(focus-width stroke elev-ctrl elev-menu elev-dialog motion-fast edge? shadows?)])
+    (check-equal? (metric-token ref k) (metric-token base k) (format "refined touched ~a" k)))
+  (for ([k '(ctrl-height box-size box-gap row-gap button-pad-x button-pad-y list-row-pad field-pad)])
+    (check-true (> (metric-token ref k) (metric-token base k)) (format "refined didn't loosen ~a" k)))
+  (check-eq? (metric-token ref 'checkbox-style) 'box)   ; refined keeps the classic shapes
+  (check-eq? (metric-token ref 'button-shape) 'rect))
+
+;; redesigned: bigger still, and the shape flags widgets branch on
+(let* ([base (tokens 'modern 'light 'normal 'macosx)]
+       [red (tokens 'modern 'light 'normal 'macosx #:tier 'redesigned)])
+  (check-eq? (metric-token red 'checkbox-style) 'toggle)
+  (check-eq? (metric-token red 'button-shape) 'pill)
+  (check-eq? (metric-token red 'field-style) 'floating-label)
+  (check-true (> (metric-token red 'ctrl-height) (metric-token base 'ctrl-height))))
+
+;; the tier axis is independent of the theme axis: high contrast's stronger focus ring and
+;; no-shadow rule survive every tier
+(let ([hc-red (tokens 'modern 'dark 'high 'macosx #:tier 'redesigned)])
+  (check-equal? (metric-token hc-red 'focus-width) 3.0)
+  (check-equal? (metric-token hc-red 'elev-menu) 0))

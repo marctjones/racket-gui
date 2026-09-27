@@ -10,6 +10,16 @@
 ;;   PLT_SKIA_THEME=classic     the look before the tokens (Fluent, radius 4, no shadows)
 ;;   PLT_SKIA_THEME=high-contrast   modern high-contrast palette (also: the host's setting,
 ;;                              or PLT_SKIA_HIGH_CONTRAST=1)
+;;
+;; A second, independent selector picks the widget GEOMETRY tier (racket-skia widget-tiers):
+;;   PLT_SKIA_WIDGET_TIER=compatible  (default) today's exact metrics; a pure rename of the
+;;                              tokens that already shipped -- zero behaviour change.
+;;   PLT_SKIA_WIDGET_TIER=refined     modest loosening: more padding, slightly taller
+;;                              controls, more room between grouped controls.
+;;   PLT_SKIA_WIDGET_TIER=redesigned  full geometric freedom (toggle-switch check boxes,
+;;                              pill default buttons, a floating-label text-field look).
+;; It composes freely with PLT_SKIA_THEME: any colour theme x any tier is valid. See
+;; tokens.rkt's header and SKIA.md ("Widget geometry tiers") for the compatibility guarantees.
 (require racket/class
          racket/draw
          "tokens.rkt"
@@ -19,6 +29,9 @@
                       M
                       dark-theme?
                       classic-theme?
+                      widget-tier
+                      refined-tier?
+                      redesigned-tier?
                       refresh-theme!
                       poll-theme!
                       theme-generation
@@ -55,6 +68,14 @@
     (and (object-method-arity-includes? the-host method 0)
          (dynamic-send the-host method))))
 
+;; PLT_SKIA_WIDGET_TIER: independent of PLT_SKIA_THEME. Unknown/unset -> 'compatible, so
+;; the default is always the pure-rename tier.
+(define (compute-tier)
+  (case (let ([s (getenv "PLT_SKIA_WIDGET_TIER")]) (and s (string-downcase s)))
+    [("refined") 'refined]
+    [("redesigned") 'redesigned]
+    [else 'compatible]))
+
 ;; the token set for the environment now
 (define (compute-tokset)
   (define v (let ([s (getenv "PLT_SKIA_THEME")]) (and s (string-downcase s))))
@@ -70,7 +91,7 @@
             (host-flag 'high-contrast?))
         'high
         'normal))
-  (tokens (if classic? 'classic 'modern) scheme contrast (system-type)))
+  (tokens (if classic? 'classic 'modern) scheme contrast (system-type) #:tier (compute-tier)))
 
 (define (->color v)
   (make-object color% (inexact->exact (round (vector-ref v 0))) (inexact->exact (round (vector-ref v 1)))
@@ -103,6 +124,9 @@
 (define (M k) (metric-token ts k))
 (define (dark-theme?) (eq? (tokset-scheme ts) 'dark))
 (define (classic-theme?) (eq? (tokset-variant ts) 'classic))
+(define (widget-tier) (tokset-tier ts))
+(define (refined-tier?) (eq? (widget-tier) 'refined))
+(define (redesigned-tier?) (eq? (widget-tier) 'redesigned))
 
 ;; motion durations in ms, 0 with Reduce Motion (or PLT_SKIA_ANIMATIONS=0)
 (define (motion-ms key)

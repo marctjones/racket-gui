@@ -52,7 +52,9 @@
   (define last-click #f) ; (cons row msec)
 
   (define-values (ctw cth ctd cta) (text-size "Xy" cell-font))
-  (define row-h (+ (inexact->exact (ceiling cth)) 8))
+  ;; row padding beyond the text height (tokens.rkt `list-row-pad`, historically the
+  ;; literal 8 here): 'compatible keeps rows the same height as before.
+  (define row-h (+ (inexact->exact (ceiling cth)) (M 'list-row-pad)))
   (define hdr-h (if headers? (+ (inexact->exact (ceiling cth)) 10) 0))
 
   (define outer (make-item-view x y (max w 100) (max h (+ hdr-h (* 3 row-h) 4))))

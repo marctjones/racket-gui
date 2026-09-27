@@ -76,10 +76,13 @@
                                       #t))
      (define has-border? (or has-control-border? is-combo? (and (memq 'border style) #t)))
 
+     ;; a text/combo field's inner margin (tokens.rkt `field-pad`, historically the literal
+     ;; 3 here): 'compatible keeps it at 3 (unchanged); 'refined/'redesigned widen it, which
+     ;; is what makes those tiers' text fields taller and roomier.
      (define-values (x-margin y-margin)
        (cond
-         [has-control-border? (values 3 3)]
-         [is-combo? (values 3 3)]
+         [has-control-border? (values (M 'field-pad) (M 'field-pad))]
+         [is-combo? (values (M 'field-pad) (M 'field-pad))]
          [has-border? (values 1 1)]
          [else (values 0 0)]))
 
@@ -113,14 +116,24 @@
          [else (void)]))
 
      ;; a text field's frame: fill, hairline border (accent when focused), and, in the
-     ;; modern look, a slightly stronger bottom edge
+     ;; modern look, a slightly stronger bottom edge. Redesigned tier ('field-style
+     ;; 'floating-label): text-field% is shared, cross-backend mred code (no skia
+     ;; text-field.rkt), so this doesn't move the label -- it gives the frame a distinct,
+     ;; unmistakably different identity instead: no full border, a bottom accent bar that
+     ;; thickens on focus (Material-style underline field), rather than a real floating label.
      (define/private (draw-field-frame dc w h en)
        (define r (M 'radius-ctrl))
        (define focus? (has-keyboard-focus?))
+       (define underline? (eq? (M 'field-style) 'floating-label))
        (fill-rrect dc 0 0 w h r (T (if en 'field 'ctrl-dis)))
-       (stroke-rrect dc 0 0 w h r (T (if (and focus? (not (classic-theme?))) 'accent 'ctrl-border)))
-       (when (and en (not focus?) (not (classic-theme?)) (positive? (M 'edge?)))
-         (call-with-clip dc 0 (- h 1) w 1 (lambda () (stroke-rrect dc 0 0 w h r (T 'ctrl-edge))))))
+       (cond
+         [underline?
+          (define bar-h (if focus? 3.0 1.5))
+          (fill-rect dc 0 (- h bar-h) w bar-h (T (cond [(not en) 'text-dis] [focus? 'accent] [else 'ctrl-border-strong])))]
+         [else
+          (stroke-rrect dc 0 0 w h r (T (if (and focus? (not (classic-theme?))) 'accent 'ctrl-border)))
+          (when (and en (not focus?) (not (classic-theme?)) (positive? (M 'edge?)))
+            (call-with-clip dc 0 (- h 1) w 1 (lambda () (stroke-rrect dc 0 0 w h r (T 'ctrl-edge)))))]))
 
      (define/private (draw-content cdc w h)
        (if is-gl?
