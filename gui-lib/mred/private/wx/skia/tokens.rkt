@@ -7,7 +7,10 @@
 ;; radii, heights, padding, focus ring, hover/pressed/disabled states and accent colour.
 ;;
 ;; A token set is chosen by (variant, scheme, contrast, os):
-;;   variant  'modern (default) or 'classic (the pre-token look; PLT_SKIA_THEME=classic)
+;;   variant  'modern (default), 'classic (the pre-token look; PLT_SKIA_THEME=classic),
+;;            or 'steampunk (a deliberately loud brass/copper demo theme, ignoring
+;;            scheme/contrast; PLT_SKIA_THEME=steampunk -- proof the token architecture
+;;            supports more than palette tweaks)
 ;;   scheme   'light or 'dark (PLT_SKIA_THEME=light|dark, else the host's appearance)
 ;;   contrast 'normal or 'high (host / PLT_SKIA_HIGH_CONTRAST=1; ignored by classic)
 ;;   os       'macosx (radii 6/10, 28 px controls) or anything else (4/8, Fluent)
@@ -132,6 +135,41 @@
      'status-error (rgb #xFF #x66 #x66) 'status-warn yellow
      'status-ok (rgb #x66 #xFF #x66) 'status-info (rgb #x66 #xCC #xFF))))
 
+;; The steampunk palette (racket-skia demo of the token architecture's range): warm
+;; brass/copper/bronze on a dark sepia leather background, in place of the Fluent
+;; blue/grey. One look regardless of scheme/contrast (PLT_SKIA_THEME=steampunk) --
+;; the whole point is to be unmistakable at a glance, not another light/dark pair.
+(define steampunk-colors
+  (hasheq
+   ;; surfaces: dark leather / walnut
+   'bg (rgb #x2A #x1C #x12) 'card (rgb #x38 #x27 #x18) 'card-alt (rgb #x32 #x22 #x14)
+   'card-border (rgb #x6B #x44 #x1E) 'window-border (rgb #x8B #x5A #x2B)
+   'field (rgb #x20 #x15 #x0B)
+   ;; text: aged parchment / tan
+   'text (rgb #xEE #xDA #xB0) 'text2 (rgb #xC2 #x9E #x66) 'text-dis (rgb #x6E #x5A #x42)
+   ;; controls: bronze/brass plates
+   'ctrl (rgb #x4A #x35 #x1F) 'ctrl-hover (rgb #x5C #x43 #x27) 'ctrl-press (rgb #x36 #x27 #x15)
+   'ctrl-dis (rgb #x2E #x22 #x15)
+   'ctrl-border (rgb #x8B #x69 #x14) 'ctrl-edge (rgb #x22 #x17 #x0C)
+   'ctrl-border-strong (rgb #xD9 #xB0 #x3C) 'track (rgb #x5C #x40 #x20)
+   'highlight (rgba #x50 #xFF #xD9 #x8A)                              ; warm top highlight
+   ;; accent: glowing copper/gold (checked, default button, selection)
+   'accent (rgb #xC9 #x8A #x1E) 'accent-hover (rgb #xDB #xA0 #x38)
+   'accent-press (rgb #xA8 #x72 #x12) 'accent-dis (rgb #x5C #x4E #x2E)
+   'accent-edge (rgb #x7A #x51 #x0C) 'on-accent (rgb #x24 #x17 #x08)
+   ;; menus, selection, focus
+   'menu (rgb #x32 #x22 #x14) 'menu-border (rgb #x8B #x69 #x14)
+   'sub-hover (rgba #x30 #xD9 #xB0 #x3C) 'sub-press (rgba #x50 #xD9 #xB0 #x3C)
+   'sel (rgba #x55 #xC9 #x8A #x1E) 'sel-solid (rgb #x8B #x5A #x1E)
+   'focus (rgb #xFF #xC1 #x4D) 'focus-gap (rgb #x2A #x1C #x12)
+   ;; overlays: heavier, dramatic shadows (an oiled, riveted look)
+   'shadow (rgba #x90 #x00 #x00 #x00) 'scrim (rgba #xAA #x00 #x00 #x00)
+   'scroll-thumb (rgba #xB0 #xD9 #xB0 #x3C) 'scroll-track (rgba #x30 #x00 #x00 #x00)
+   ;; status: rust, amber, verdigris, brass
+   'close-hover (rgb #xA6 #x3A #x2A)
+   'status-error (rgb #xE4 #x57 #x2E) 'status-warn (rgb #xFF #xB0 #x00)
+   'status-ok (rgb #x7A #x93 #x3D) 'status-info (rgb #xC9 #x8A #x1E)))
+
 ;; The classic palettes are the original theme's, unchanged (PLT_SKIA_THEME=classic).
 (define (classic-of modern)
   (for/fold ([h modern]) ([(k v) (in-hash
@@ -208,18 +246,52 @@
                                                               'stroke 1.0))])
     (hash-set h k v)))
 
-(define token-variants '(modern classic))
+;; steampunk metrics: heavier strokes, a slightly tighter radius (plate-and-rivet
+;; corners read better with less rounding), deeper elevation for a dramatic, oiled-
+;; machinery feel. Built from modern-metrics so it carries every metric key modern
+;; has (draw-ctrl-surface etc. index blindly); 'rivet is the one new key it adds,
+;; the corner-rivet dot radius that theme.rkt's draw-ctrl-surface reads.
+;; Steampunk is opt-in and decorative (never anyone's default), so unlike every other
+;; entry here it doesn't have to share modern's proportions -- only its palette and
+;; borders differ. It reads as riveted machinery best chunkier throughout: taller and
+;; wider controls, fatter tracks and thumbs, more generous gaps, heavier strokes. Still
+;; built from modern-metrics (so it carries every metric key the drawing code indexes
+;; blindly) with a much larger override set than the other variants use.
+(define (steampunk-metrics os)
+  (for/fold ([h (modern-metrics os)])
+            ([(k v) (in-hash (hasheq 'radius-ctrl 3 'radius-item 3 'radius-card 5 'radius-menu 5 'radius-box 3
+                                      ;; chunkier control sizes -- solid machinery, not delicate Fluent
+                                      'ctrl-height 36 'button-min-width 88 'button-pad-x 22 'button-pad-y 11
+                                      'box-size 22 'box-gap 10 'row-gap 9
+                                      'slider-thumb 24 'slider-track 7
+                                      'gauge-height 10
+                                      'tab-height 42 'tab-pad 20
+                                      'menu-item-height 34 'menu-pad 6 'menu-sep-height 12
+                                      'scrollbar-thumb 7 'scrollbar-thumb-hot 10
+                                      ;; heavier strokes and a stronger focus ring
+                                      'stroke 2.0 'focus-width 3.0
+                                      ;; deeper elevation for a dramatic, oiled-machinery feel
+                                      'elev-ctrl 5 'elev-menu 22 'elev-dialog 36
+                                      'rivet 3.0
+                                      'edge? 1 'shadows? 1))])
+    (hash-set h k v)))
+
+(define token-variants '(modern classic steampunk))
 
 ;; (tokens variant scheme contrast os) -> tokset
 (define (tokens variant scheme contrast os)
   (define classic? (eq? variant 'classic))
-  (define hc? (and (not classic?) (eq? contrast 'high)))
+  (define steampunk? (eq? variant 'steampunk))
+  (define hc? (and (not classic?) (not steampunk?) (eq? contrast 'high)))
   (define dark? (eq? scheme 'dark))
-  (tokset (if classic? 'classic 'modern) (if dark? 'dark 'light) (if hc? 'high 'normal) os
+  (tokset (cond [classic? 'classic] [steampunk? 'steampunk] [else 'modern])
+          (if dark? 'dark 'light) (if hc? 'high 'normal) os
           (cond [classic? (if dark? classic-dark-colors classic-light-colors)]
+                [steampunk? steampunk-colors]
                 [hc? (if dark? hc-dark-colors hc-light-colors)]
                 [else (if dark? dark-colors light-colors)])
           (cond [classic? (classic-metrics)]
+                [steampunk? (steampunk-metrics os)]
                 [hc? (hc-metrics os)]
                 [else (modern-metrics os)])))
 

@@ -10,6 +10,9 @@
 ;;   PLT_SKIA_THEME=classic     the look before the tokens (Fluent, radius 4, no shadows)
 ;;   PLT_SKIA_THEME=high-contrast   modern high-contrast palette (also: the host's setting,
 ;;                              or PLT_SKIA_HIGH_CONTRAST=1)
+;;   PLT_SKIA_THEME=steampunk  a deliberately loud brass/copper/leather demo theme: riveted
+;;                              control plates and a glowing-copper accent, proving the
+;;                              token architecture stretches past palette tweaks
 (require racket/class
          racket/draw
          "tokens.rkt"
@@ -19,6 +22,7 @@
                       M
                       dark-theme?
                       classic-theme?
+                      steampunk-theme?
                       refresh-theme!
                       poll-theme!
                       theme-generation
@@ -42,6 +46,7 @@
                       focus-ring-inside
                       draw-shadow
                       draw-ctrl-surface
+                      draw-glow
                       draw-check-mark
                       draw-chevron
                       draw-label
@@ -59,8 +64,10 @@
 (define (compute-tokset)
   (define v (let ([s (getenv "PLT_SKIA_THEME")]) (and s (string-downcase s))))
   (define classic? (equal? v "classic"))
+  (define steampunk? (equal? v "steampunk"))
   (define scheme
-    (cond [(equal? v "dark") 'dark]
+    (cond [steampunk? 'dark]      ; one dramatic dark-leather look, not a light/dark pair
+          [(equal? v "dark") 'dark]
           [(equal? v "light") 'light]
           [(host-flag 'dark-mode?) 'dark]
           [else 'light]))
@@ -70,7 +77,7 @@
             (host-flag 'high-contrast?))
         'high
         'normal))
-  (tokens (if classic? 'classic 'modern) scheme contrast (system-type)))
+  (tokens (cond [classic? 'classic] [steampunk? 'steampunk] [else 'modern]) scheme contrast (system-type)))
 
 (define (->color v)
   (make-object color% (inexact->exact (round (vector-ref v 0))) (inexact->exact (round (vector-ref v 1)))
@@ -103,6 +110,7 @@
 (define (M k) (metric-token ts k))
 (define (dark-theme?) (eq? (tokset-scheme ts) 'dark))
 (define (classic-theme?) (eq? (tokset-variant ts) 'classic))
+(define (steampunk-theme?) (eq? (tokset-variant ts) 'steampunk))
 
 ;; motion durations in ms, 0 with Reduce Motion (or PLT_SKIA_ANIMATIONS=0)
 (define (motion-ms key)
@@ -121,22 +129,32 @@
 
 ;; ------------------------------------------------------------ fonts
 
+;; steampunk wants a serif/slab label face for its ornate look. racket-skia/fonts only
+;; bundles Inter (Regular/Medium/SemiBold/Bold) -- a sans face, so there is no bundled
+;; serif to name here. Rather than assert a specific installed family, steampunk asks
+;; racket/draw for the 'roman family and leaves the face unset: draw's font-matching then
+;; falls back to whatever serif the OS provides (e.g. a Times/Georgia-class face on macOS
+;; and Windows, a default serif elsewhere). PLT_SKIA_CONTROL_FONT still overrides it.
+(define steampunk-face? (equal? (let ([s (getenv "PLT_SKIA_THEME")]) (and s (string-downcase s)))
+                                "steampunk"))
 (define control-font-face
   (or (getenv "PLT_SKIA_CONTROL_FONT")
-      (case (system-type)
-        [(macosx) ".AppleSystemUIFont"]
-        [(windows) "Segoe UI"]
-        [else "Sans"])))
+      (and (not steampunk-face?)
+           (case (system-type)
+             [(macosx) ".AppleSystemUIFont"]
+             [(windows) "Segoe UI"]
+             [else "Sans"]))))
+(define control-font-family (if steampunk-face? 'roman 'system))
 (define control-font-size 13)
 
 (define control-font
-  (make-font #:size control-font-size #:face control-font-face #:family 'system
+  (make-font #:size control-font-size #:face control-font-face #:family control-font-family
              #:size-in-pixels? #t))
 (define control-font-bold
-  (make-font #:size control-font-size #:face control-font-face #:family 'system
+  (make-font #:size control-font-size #:face control-font-face #:family control-font-family
              #:weight 'semibold #:size-in-pixels? #t))
 (define small-control-font
-  (make-font #:size (- control-font-size 2) #:face control-font-face #:family 'system
+  (make-font #:size (- control-font-size 2) #:face control-font-face #:family control-font-family
              #:size-in-pixels? #t))
 
 (define measure-dc (make-object bitmap-dc% (make-bitmap 1 1)))
@@ -292,19 +310,56 @@
       (send dc set-brush (make-brush #:color (make-object color% 0 0 0 (min 1.0 a))))
       (send dc draw-rounded-rectangle (- x k) (+ (- y k) dy) (+ w (* 2 k)) (+ h (* 2 k)) (+ r k)))))
 
+;; a small filled disc: the "rivet" steampunk plates are stamped with at each corner
+(define (draw-rivet dc cx cy rr color)
+  (send dc set-pen transparent-pen)
+  (send dc set-brush (make-brush #:color color))
+  (send dc draw-ellipse (- cx rr) (- cy rr) (* 2 rr) (* 2 rr)))
+
 ;; The surface of a control: fill, hairline border, and (modern look) a darker bottom edge
 ;; and a 1 px inner highlight at the top, which give the control depth without a shadow.
+;; The steampunk look instead draws a bevelled inner border plus four corner rivets, for a
+;; riveted-metal-plate read -- an obviously different geometry, not just different colours.
 ;; `edge` is a colour or #f (defaults to the ctrl-edge token).
 (define (draw-ctrl-surface dc x y w h r fill border
                            #:edge [edge (T 'ctrl-edge)] #:highlight? [hl? #t])
   (fill-rrect dc x y w h r fill)
   (when border (stroke-rrect dc x y w h r border))
-  (unless (classic-theme?)
-    (when (and edge (positive? (M 'edge?)) (> h 8))
-      (call-with-clip dc x (+ y (- h 1.0)) w 1.0
-                      (lambda () (stroke-rrect dc x y w h r edge))))
-    (when (and hl? (> h 8) (> w (* 2 r)) (positive? (M 'edge?)))
-      (draw-line dc (+ x r) (+ y 1.5) (- (+ x w) r) (+ y 1.5) (T 'highlight) 1.0))))
+  (cond
+    [(steampunk-theme?)
+     (when (and (>= w 40) (>= h 20))
+       ;; inner bevel line, then a rivet dot inset from each corner
+       (define bevel (or edge (T 'ctrl-edge)))
+       (when bevel (stroke-rrect dc (+ x 3) (+ y 3) (- w 6) (- h 6) (max 0 (- r 2)) bevel 1.0))
+       (define rr (M 'rivet))
+       (define inset (+ rr 4))
+       (define rc (T 'ctrl-border-strong))
+       (draw-rivet dc (+ x inset) (+ y inset) rr rc)
+       (draw-rivet dc (- (+ x w) inset) (+ y inset) rr rc)
+       (draw-rivet dc (+ x inset) (- (+ y h) inset) rr rc)
+       (draw-rivet dc (- (+ x w) inset) (- (+ y h) inset) rr rc))]
+    [(classic-theme?) (void)]
+    [else
+     (when (and edge (positive? (M 'edge?)) (> h 8))
+       (call-with-clip dc x (+ y (- h 1.0)) w 1.0
+                       (lambda () (stroke-rrect dc x y w h r edge))))
+     (when (and hl? (> h 8) (> w (* 2 r)) (positive? (M 'edge?)))
+       (draw-line dc (+ x r) (+ y 1.5) (- (+ x w) r) (+ y 1.5) (T 'highlight) 1.0))]))
+
+;; A glowing halo around a rounded rectangle, built the same way as draw-shadow but in
+;; `color` instead of the shadow token -- steampunk's stand-in for a flat accent fill on
+;; checked/selected controls (a checked checkbox, a selected radio dot, the default
+;; button): a soft coloured bloom instead of the modern theme's flat blue fill.
+(define (draw-glow dc x y w h r color [spread 5] [strength 0.55])
+  (when (and (> spread 0) (> w 0) (> h 0))
+    (define cr (send color red)) (define cg (send color green)) (define cb (send color blue))
+    (define n (max 1 (inexact->exact (round spread))))
+    (send dc set-pen transparent-pen)
+    (for ([k (in-range n 0 -1)])
+      (define (tt d) (let ([u (- 1.0 (/ d n))]) (* u u)))
+      (define a (* strength 0.6 (- (tt (sub1 k)) (tt k))))
+      (send dc set-brush (make-brush #:color (make-object color% cr cg cb (min 1.0 a))))
+      (send dc draw-rounded-rectangle (- x k) (- y k) (+ w (* 2 k)) (+ h (* 2 k)) (+ r k)))))
 
 ;; a type-scale role ('caption 'body 'body-strong 'subtitle 'title 'display) as a font
 (define type-fonts (make-hasheq))
@@ -312,7 +367,7 @@
   (hash-ref! type-fonts role
              (lambda ()
                (define spec (hash-ref type-scale role (hash-ref type-scale 'body)))
-               (make-font #:size (car spec) #:face control-font-face #:family 'system
+               (make-font #:size (car spec) #:face control-font-face #:family control-font-family
                           #:weight (caddr spec) #:size-in-pixels? #t))))
 
 (define (draw-check-mark dc x y s color)
