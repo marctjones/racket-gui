@@ -14,6 +14,7 @@
          racket/draw/unsafe/cairo
          (only-in racket/draw/private/local get-cairo-surface)
          "host.rkt"
+         "a11y.rkt"
          "metal-cocoa.rkt"
          "../cocoa/utils.rkt"
          "../cocoa/types.rkt"
@@ -319,7 +320,8 @@
 (define use-iosurface? (and IOSurfaceCreate
                             (not (equal? (getenv "PLT_SKIA_PRESENT") "cgimage"))
                             (not force-argb?)))
-(import-class NSNumber NSAttributedString NSData NSURL NSWorkspace)
+(import-class NSNumber NSAttributedString NSData NSURL NSWorkspace
+              NSString NSMutableArray NSAccessibilityElement)
 
 ;; the general pasteboard, or a private one named by PLT_SKIA_PASTEBOARD (tests)
 (define (the-pasteboard)
@@ -568,6 +570,79 @@
     [else (void)]))
 
 ;; ------------------------------------------------------------
+;; accessibility (racket-gui#41, basic scope): a minimal bridge from the
+;; host-agnostic tree in a11y.rkt to VoiceOver, via one NSAccessibilityElement
+;; proxy per a11y-node. Deliberately basic: proxies are rebuilt on every
+;; `accessibilityChildren` call (no stable identity across calls), there are
+;; no line/caret/selection ranges and no change notifications. Covers the
+;; controls that build an a11y-node today (button, check box, radio box,
+;; choice, list box, text fields); see SKIA.md and racket-gui#42 for the
+;; rest (other-platform bridges, richer semantics), left for later.
+
+(define (a11y-role-string role)
+  (case role
+    [(button) "AXButton"]
+    [(check-box) "AXCheckBox"]
+    [(radio-button) "AXRadioButton"]
+    [(radio-group) "AXRadioGroup"]
+    [(combo-box) "AXPopUpButton"]
+    [(list-box) "AXList"]
+    [(list-item) "AXRow"]
+    [(text-field) "AXTextField"]
+    [else "AXGroup"]))
+
+;; a container role exposes itself only through its children (VoiceOver
+;; steps into it, never lands "on" it)
+(define (a11y-container-role? role) (memq role '(radio-group list-box)))
+
+(define-objc-class RacketA11yElement NSAccessibilityElement
+  ;; node: the a11y-node (a11y.rkt) this proxy shows
+  ;; owner-view: the RacketSkiaView whose coordinate space `node`'s bounds are in
+  [node owner-view]
+  [-a _NSString (accessibilityRole)
+      (a11y-role-string (a11y-node-role (get-ivar self node)))]
+  [-a _NSString (accessibilityLabel)
+      (or (a11y-node-label (get-ivar self node)) "")]
+  [-a _id (accessibilityValue)
+      (define v (a11y-node-value (get-ivar self node)))
+      (cond
+        [(string? v) (tell NSString stringWithString: #:type _NSString v)]
+        [(boolean? v) (tell NSNumber numberWithBool: #:type _BOOL v)]
+        [(real? v) (tell NSNumber numberWithDouble: #:type _CGFloat (exact->inexact v))]
+        [else #f])]
+  [-a _BOOL (isAccessibilityEnabled)
+      (not (memq 'disabled (a11y-node-state (get-ivar self node))))]
+  [-a _BOOL (isAccessibilityFocused)
+      (and (memq 'focused (a11y-node-state (get-ivar self node))) #t)]
+  [-a _BOOL (isAccessibilityElement)
+      (not (a11y-container-role? (a11y-node-role (get-ivar self node))))]
+  [-a _NSRect (accessibilityFrame)
+      (define n (get-ivar self node))
+      (define ov (get-ivar self owner-view))
+      (define-values (x y w h) (apply values (a11y-node-bounds n)))
+      (define r-in-win (tell #:type _NSRect ov convertRect: #:type _NSRect
+                             (make-NSRect (make-NSPoint x y) (make-NSSize w h)) toView: #f))
+      (define win (tell ov window))
+      (if win (tell #:type _NSRect win convertRectToScreen: #:type _NSRect r-in-win) r-in-win)]
+  [-a _id (accessibilityChildren)
+      (a11y-node-array (a11y-node-children (get-ivar self node)) (get-ivar self owner-view) self)]
+  [-a _BOOL (accessibilityPerformPress)
+      (a11y-perform (get-ivar self node) 'press)
+      #t])
+
+;; build an NSArray of RacketA11yElement, one per node, parented to `parent`
+(define (a11y-node-array nodes owner-view parent)
+  (define arr (tell NSMutableArray array))
+  (for ([n (in-list nodes)])
+    (define el (as-objc-allocation (tell (tell RacketA11yElement alloc) init)))
+    (set-ivar! el node n)
+    (set-ivar! el owner-view owner-view)
+    (tellv el setAccessibilityParent: parent)
+    (tellv arr addObject: el)
+    (tellv el release))
+  arr)
+
+;; ------------------------------------------------------------
 ;; the content view
 
 (define-objc-class RacketSkiaView NSView
@@ -663,7 +738,15 @@
       #t]
   [-a _void (cursorUpdate: [_id e])
       (define win (get-ivar self owner))
-      (when win (send win apply-cursor))])
+      (when win (send win apply-cursor))]
+  ;; accessibility (racket-gui#41 basic scope): this view is a container --
+  ;; VoiceOver descends straight into the a11y tree's top-level nodes
+  [-a _id (accessibilityChildren)
+      (define win (get-ivar self owner))
+      (define root (and win (send win get-a11y-root)))
+      (if root
+          (a11y-node-array (a11y-tree-for-view root) self self)
+          (tell NSArray array))])
 
 ;; window delegate
 (define-objc-class RacketSkiaWindow NSWindow
@@ -722,6 +805,12 @@
     (define text-caret #f)
     (define/public (set-text-caret x y w h) (set! text-caret (list x y w h)))
     (define/public (get-text-caret) text-caret)
+    ;; accessibility (racket-gui#41): the frame's root view, so the content
+    ;; NSView's accessibilityChildren can walk the a11y tree (a11y.rkt);
+    ;; surface.rkt sets this once, right after making the window
+    (define a11y-root #f)
+    (define/public (set-a11y-root! v) (set! a11y-root v))
+    (define/public (get-a11y-root) a11y-root)
     (define/public (get-eventspace-or-false)
       (define es (and get-eventspace (get-eventspace)))
       (and es (not (eventspace-shutdown? es)) es))

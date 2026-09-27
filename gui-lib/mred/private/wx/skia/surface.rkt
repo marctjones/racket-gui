@@ -71,6 +71,12 @@
             #:eventspace (lambda () (es))))
 
     (define/public (get-host-window) host-win)
+    ;; accessibility (racket-gui#41): hosts that bridge to a native
+    ;; accessibility API (currently only macOS/NSAccessibility) ask for the
+    ;; root view to walk the a11y tree (a11y.rkt); other hosts don't
+    ;; implement this method, so nothing happens there yet (racket-gui#42)
+    (when (object-method-arity-includes? host-win 'set-a11y-root! 1)
+      (send host-win set-a11y-root! root))
     ;; optional host-window methods: the frame bitmap (a GPU surface; see gpu.rkt), whether
     ;; rendering is possible now (iOS in the background may not use the GPU), frame pacing
     (define host-frame? (object-method-arity-includes? host-win 'make-frame-bitmap 3))
