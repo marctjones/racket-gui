@@ -501,6 +501,7 @@ own event loops can be driven.
 | redraw-test | incremental redraw: changes repaint only their views' areas, and the frame equals a full redraw after label, check box, canvas, typing, relayout, list scrolling, popup and resize changes; a pasteboard% moved right after its frame is shown leaves no unpainted canvas (a discarded backing store is painted whole again) |
 | widget-bugs-test | the widget bugs racket-skia's old gallery toolkit had (tests/BUGS.md), on the real widgets: keys on empty list boxes, choices and combo fields, PageUp/PageDown, disabled controls (keys, focus, clicks, tab strip, Tab traversal), Tab into hidden panels and other tabs' pages, a button pressed while a popup opens; no handler raises |
 | tokens-test | the design tokens: same roles in every set, WCAG contrast of the colour pairs, radii per OS, Reduce Motion zeroes durations |
+| accessibility-test | racket-gui#41 (basic scope): the a11y tree over the widget gallery -- every button/check-box/radio-button/text-field/list-item node has a role, real bounds, and (for buttons/check boxes) a matching label/value |
 | widget-gallery-test | the widget gallery renders in light, dark, high-contrast and classic themes (window and accent pixels), and its shots (states, menu, dialog) are written |
 | metrics-test | `PLT_SKIA_METRICS`: input, frame, memory, first-frame records and the summarizer |
 | clipboard-cocoa-test | macOS: clipboard images through the host on a private pasteboard (PNG round trip, TIFF-only images from other applications, text) |
@@ -1025,7 +1026,35 @@ load; it passed on 3 reruns and in the final run).
   on a device); UIKit wakes Racket's scheduler through a pipe.
 * No native menu bar on macOS: menus are in the window; the application menu
   only has Hide and Quit.
-* No tooltips, no accessibility tree yet (PLAN.md Track A).
+* No tooltips.
+* Accessibility (racket-gui#41, basic scope): `mred/private/wx/skia/a11y.rkt`
+  gives every view an optional `a11y-node` (role, label, value, state,
+  bounds; `press`-style actions), built lazily by walking the view tree, so
+  nothing is computed while no assistive client is attached. Wired into
+  button, check box, radio box, choice, list box and text-field-shaped
+  canvases (buttons/checkboxes/radio buttons/choices/list rows carry a
+  label and, for check boxes, a value; text fields expose role and state
+  only -- reading the live editor text from here hit real lock contention
+  in some editors, not chased down for this pass). Tabs, sliders, gauges,
+  group panels and menus don't build a node yet. A macOS bridge
+  (`host-cocoa.rkt`: `RacketA11yElement`, an `NSAccessibilityElement`
+  subclass) exposes the tree to VoiceOver via
+  `accessibilityRole`/`Label`/`Value`/`Children`/`Frame` and
+  `accessibilityPerformPress`; proxies are rebuilt on every
+  `accessibilityChildren` call rather than cached by identity, so VoiceOver's
+  cursor can lose its place across updates. This was verified headless, by
+  walking the tree over the widget gallery, notepad and mines
+  (`gui-test/tests/racket/gui/skia/accessibility-test.rkt`: every
+  button/check-box/radio-button/text-field/list-item node has a role and
+  real bounds); a live on-screen check with System Events' AX bridge did
+  not turn up the window's content view in its UI-element list at all
+  (independent of the bridge code -- title-bar buttons showed up fine),
+  so the macOS bridge is implemented and unit-tested but **not confirmed
+  live with VoiceOver** in this pass -- worth a follow-up before relying on
+  it. The tree itself is host-agnostic by design: an iOS/UIAccessibility,
+  GTK/AT-SPI or Windows/UIA bridge (racket-gui#42) plugs in the same way
+  host-cocoa.rkt does, by walking `a11y-tree-for-view` and calling
+  `a11y-notify`; #42 is not implemented here.
 * Changes made by a callback of the window's eventspace are presented when the
   callback returns (or when it pauses: sleeping or waiting lets the system go
   idle, so animations inside callbacks are seen; or after 100 ms of computing),
