@@ -5,6 +5,7 @@
          "item.rkt"
          "theme.rkt"
          "window.rkt"
+         "a11y.rkt"
          "../common/event.rkt"
          "../../syntax.rkt")
 
@@ -117,6 +118,25 @@
                   (get-control-font) #:align 'left)
       (when (and (has-keyboard-focus?) (= i focus-button))
         (focus-ring dc x0 dy DOT* DOT* (/ DOT* 2)))))
+
+  (define/override (get-a11y-node)
+    (define v (get-view))
+    (define-values (vx vy) (send v to-root 0 0))
+    (make-a11y-node
+     #:role 'radio-group #:view v #:label #f
+     #:children
+     (lambda ()
+       (for/list ([r (in-vector rects)]
+                  [l (in-vector lbls)]
+                  [i (in-naturals)])
+         (define-values (rx ry rw rh) (apply values r))
+         (define en (and (is-enabled-to-root?) (vector-ref enabled i)))
+         (make-a11y-node
+          #:role 'radio-button #:view #f #:label l #:value (= i selection)
+          #:state (append (if en null '(disabled))
+                          (if (and (has-keyboard-focus?) (= i focus-button)) '(focused) null))
+          #:bounds (lambda () (values (+ vx rx) (+ vy ry) rw rh))
+          #:actions (if en (list (cons 'press (lambda () (button-focus i)))) null))))))
 
   (define/private (index-at m)
     (define x (send m get-x))

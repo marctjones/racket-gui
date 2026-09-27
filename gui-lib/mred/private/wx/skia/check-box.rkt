@@ -4,6 +4,7 @@
          "item.rkt"
          "theme.rkt"
          "window.rkt"
+         "a11y.rkt"
          "../common/event.rkt"
          "../../syntax.rkt")
 
@@ -44,6 +45,24 @@
 
   (define/override (maybe-register-as-child parent on?)
     (register-as-child parent on?))
+
+  (define/private (a11y-toggle)
+    (set-value (not value))
+    (queue-window-event this
+                        (lambda ()
+                          (command (new control-event%
+                                        [event-type 'check-box]
+                                        [time-stamp (current-milliseconds)])))))
+
+  (define/override (get-a11y-node)
+    (make-a11y-node #:role 'check-box #:view (get-view)
+                    #:label (and (string? lbl) lbl)
+                    #:value (and value #t)
+                    #:state (append (if (is-enabled-to-root?) null '(disabled))
+                                    (if (show-focus?) '(focused) null))
+                    #:actions (if (is-enabled-to-root?)
+                                  (list (cons 'press (lambda () (a11y-toggle))))
+                                  null)))
 
   (define/override (draw-control dc w h)
     (define en (is-enabled-to-root?))

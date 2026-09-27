@@ -4,6 +4,7 @@
          "item.rkt"
          "theme.rkt"
          "window.rkt"
+         "a11y.rkt"
          "../common/event.rkt"
          "../../syntax.rkt")
 
@@ -68,6 +69,15 @@
 
   (define/override (maybe-register-as-child parent on?)
     (register-as-child parent on?))
+
+  (define/override (get-a11y-node)
+    (make-a11y-node #:role 'button #:view (get-view)
+                    #:label (and (string? lbl) lbl)
+                    #:state (append (if (is-enabled-to-root?) null '(disabled))
+                                    (if (show-focus?) '(focused) null))
+                    #:actions (if (is-enabled-to-root?)
+                                  (list (cons 'press (lambda () (clicked))))
+                                  null)))
 
   (define/override (set-label label)
     (set! lbl label)

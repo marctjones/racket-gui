@@ -6,6 +6,7 @@
          "theme.rkt"
          "window.rkt"
          "popup.rkt"
+         "a11y.rkt"
          "../common/event.rkt"
          "../../syntax.rkt")
 
@@ -69,6 +70,25 @@
 
   (define/override (maybe-register-as-child parent on?)
     (register-as-child parent on?))
+
+  (define/private (a11y-move-to i)
+    (when (and (< -1 i (vector-length items)) (not (= i selection)))
+      (set-selection i)
+      (queue-window-event this (lambda () (clicked)))))
+
+  (define/override (get-a11y-node)
+    (define en (is-enabled-to-root?))
+    ;; note: `append` is shadowed inside this class by the choice-item
+    ;; `append` method above, so build the state list without it
+    (make-a11y-node
+     #:role 'combo-box #:view (get-view)
+     #:value (and (< -1 selection (vector-length items)) (vector-ref items selection))
+     #:state (filter values (list (and (not en) 'disabled) (and (show-focus?) 'focused)))
+     #:actions (if en
+                   (list (cons 'press (lambda () (popup-list)))
+                         (cons 'increment (lambda () (a11y-move-to (add1 selection))))
+                         (cons 'decrement (lambda () (a11y-move-to (sub1 selection)))))
+                   null)))
 
   (define/override (draw-control dc w h)
     (define en (is-enabled-to-root?))

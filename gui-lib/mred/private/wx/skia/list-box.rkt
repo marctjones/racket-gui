@@ -9,6 +9,7 @@
          "theme.rkt"
          "window.rkt"
          "scrollbar.rkt"
+         "a11y.rkt"
          "../common/event.rkt"
          "../../syntax.rkt")
 
@@ -389,5 +390,27 @@
 
   (define/override (maybe-register-as-child parent on?)
     (register-as-child parent on?))
+
+  ;; minimal: role, label per row, bounds, selected/disabled/focused state,
+  ;; and a press action that selects the row (racket-gui#41 basic scope)
+  (define/override (get-a11y-node)
+    (define v (get-view))
+    (define-values (vx vy) (send v to-root 0 0))
+    (define en (is-enabled-to-root?))
+    (make-a11y-node
+     #:role 'list-box #:view v #:label #f
+     ;; note: `append` is shadowed inside this class (the list's own public
+     ;; `append` method above), so build the state list without it
+     #:state (filter values (list (and (not en) 'disabled) (and (has-keyboard-focus?) 'focused)))
+     #:children
+     (lambda ()
+       (for/list ([i (in-range count)])
+         (define ry (+ hdr-h 1 (* (- i top) row-h)))
+         (make-a11y-node
+          #:role 'list-item #:view #f
+          #:label (get-cell 0 i)
+          #:state (if (selected? i) '(selected) null)
+          #:bounds (lambda () (values (+ vx 3) (+ vy ry) (max 0 (- (send v get-width) 6)) row-h))
+          #:actions (if en (list (cons 'press (lambda () (select i #t #f) (clicked 'list-box)))) null))))))
 
   (layout))
