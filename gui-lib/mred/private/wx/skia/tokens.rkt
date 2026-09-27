@@ -208,20 +208,123 @@
                                                               'stroke 1.0))])
     (hash-set h k v)))
 
-(define token-variants '(modern classic))
+;; ---------------------------------------------------------------- decorative themes
+;; "medieval" and "space" are OPT-IN, deliberately-not-safe-default themes
+;; (PLT_SKIA_THEME=medieval / =space): unlike modern/classic/high-contrast, nobody depends on
+;; an existing layout when they deliberately pick one of these, so each is free to set its own
+;; proportions and control shapes -- not just repaint the existing ones with new colours. Each
+;; has a single fixed palette (no light/dark split) since "castle" and "HUD" are each one mood;
+;; theme.rkt's compute-tokset pins the scheme so the host's light/dark setting can't flip them.
+
+;; stone/wood/parchment: warm parchment surfaces, oak-brown controls, a deep red accent, gold
+;; focus ring. Controls are drawn *dark* (oak) on a *light* (parchment) field -- inverted from
+;; the modern light palette -- which alone keeps this from reading as "brown modern".
+(define medieval-colors
+  (hasheq
+   'bg (rgb #xE8 #xDC #xBC) 'card (rgb #xF2 #xE7 #xC8) 'card-alt (rgb #xDF #xCD #xA0)
+   'card-border (rgb #x3A #x26 #x12) 'window-border (rgb #x2A #x1B #x0C) 'field (rgb #xF6 #xEF #xDA)
+   'text (rgb #x2A #x1B #x0C) 'text2 (rgb #x5C #x46 #x2C) 'text-dis (rgb #xA8 #x99 #x78)
+   'ctrl (rgb #x8B #x5A #x2B) 'ctrl-hover (rgb #x9F #x6C #x39) 'ctrl-press (rgb #x5C #x3B #x1B)
+   'ctrl-dis (rgb #xC9 #xBB #x98)
+   'ctrl-border (rgb #x2A #x1B #x0C) 'ctrl-edge (rgb #x18 #x0E #x06)
+   'ctrl-border-strong (rgb #x18 #x0E #x06) 'track (rgb #x8B #x5A #x2B)
+   'highlight (rgba #x50 255 244 214)
+   'accent (rgb #x7A #x1F #x1F) 'accent-hover (rgb #x91 #x2A #x2A)
+   'accent-press (rgb #x5A #x15 #x15) 'accent-dis (rgb #xB2 #x9A #x84)
+   'accent-edge (rgb #x36 #x0B #x0B) 'on-accent (rgb #xF6 #xEF #xDA)
+   'menu (rgb #xF2 #xE7 #xC8) 'menu-border (rgb #x3A #x26 #x12)
+   'sub-hover (rgba #x20 #x3A #x26 #x12) 'sub-press (rgba #x38 #x3A #x26 #x12)
+   'sel (rgba #x55 #x7A #x1F #x1F) 'sel-solid (rgb #x7A #x1F #x1F)
+   'focus (rgb #xC9 #xA2 #x27) 'focus-gap (rgb #xF6 #xEF #xDA)
+   'shadow (rgba #x60 #x18 #x0E #x06) 'scrim (rgba #x70 #x18 #x0E #x06)
+   'scroll-thumb (rgba #xB0 #x3A #x26 #x12) 'scroll-track (rgba #x30 #x18 #x0E #x06)
+   'close-hover (rgb #xC4 #x2B #x1C)
+   'status-error (rgb #x7A #x1F #x1F) 'status-warn (rgb #xC9 #xA2 #x27)
+   'status-ok (rgb #x2F #x52 #x33) 'status-info (rgb #x35 #x4A #x6B)))
+
+;; chunky, heavy-timber proportions: a thick 3 px carved border (theme.rkt adds a second,
+;; inset line to make it a double groove), big control heights and generous padding.
+(define (medieval-metrics)
+  (hasheq
+   'radius-ctrl 3 'radius-item 3 'radius-card 4 'radius-menu 4 'radius-box 3
+   'ctrl-height 40
+   'button-min-width 100 'button-pad-x 24 'button-pad-y 12
+   'box-size 22 'box-gap 10 'row-gap 10
+   'slider-thumb 24 'slider-track 8
+   'gauge-height 12
+   'tab-height 44 'tab-pad 20
+   'menu-item-height 36 'menu-pad 6 'menu-sep-height 11
+   'scrollbar-thumb 8 'scrollbar-thumb-hot 10
+   'stroke 3.0 'focus-width 3.0 'focus-gap 2.0
+   'elev-ctrl 4 'elev-menu 18 'elev-dialog 32
+   'motion-fast 130 'motion-menu-in 150 'motion-menu-out 120
+   'motion-dialog-in 180 'motion-dialog-out 150
+   'edge? 1 'shadows? 1))
+
+;; sci-fi HUD: near-black surfaces, a thin electric-cyan accent, near-black text on the
+;; accent (not white) for a "readout" feel. No warm colours anywhere.
+(define space-colors
+  (hasheq
+   'bg (rgb #x05 #x07 #x0A) 'card (rgb #x09 #x0D #x13) 'card-alt (rgb #x0C #x11 #x19)
+   'card-border (rgb #x16 #x36 #x42) 'window-border (rgb #x0E #x18 #x20) 'field (rgb #x06 #x0A #x10)
+   'text (rgb #xE4 #xF6 #xFF) 'text2 (rgb #x7F #xA8 #xB8) 'text-dis (rgb #x36 #x46 #x4E)
+   'ctrl (rgb #x0C #x15 #x1F) 'ctrl-hover (rgb #x12 #x22 #x32) 'ctrl-press (rgb #x07 #x0F #x17)
+   'ctrl-dis (rgb #x0A #x0E #x14)
+   'ctrl-border (rgb #x2B #xC8 #xE8) 'ctrl-edge (rgb #x00 #xA8 #xC0)
+   'ctrl-border-strong (rgb #x6F #xE9 #xFF) 'track (rgb #x12 #x30 #x40)
+   'highlight (rgba #x30 255 255 255)
+   'accent (rgb #x00 #xE5 #xFF) 'accent-hover (rgb #x4D #xEF #xFF)
+   'accent-press (rgb #x00 #xB8 #xCC) 'accent-dis (rgb #x27 #x49 #x54)
+   'accent-edge (rgb #x00 #xA8 #xC0) 'on-accent (rgb #x01 #x08 #x0B)
+   'menu (rgb #x08 #x0C #x12) 'menu-border (rgb #x16 #x36 #x42)
+   'sub-hover (rgba #x22 0 #xE5 #xFF) 'sub-press (rgba #x38 0 #xE5 #xFF)
+   'sel (rgba #x40 0 #xE5 #xFF) 'sel-solid (rgb #x00 #x6E #x7D)
+   'focus (rgb #x00 #xE5 #xFF) 'focus-gap (rgb #x05 #x07 #x0A)
+   'shadow (rgba 0 0 0 0) 'scrim (rgba #xB0 0 0 0)
+   'scroll-thumb (rgba #xA0 #x00 #xE5 #xFF) 'scroll-track (rgba #x20 0 #xE5 #xFF)
+   'close-hover (rgb #xFF #x3B #x57)
+   'status-error (rgb #xFF #x3B #x6B) 'status-warn (rgb #xFF #xC8 #x57)
+   'status-ok (rgb #x39 #xFF #x88) 'status-info (rgb #x00 #xE5 #xFF)))
+
+;; sleek, sharp-cornered, thin-stroked: radii near 0, no soft shadows (theme.rkt draws a
+;; glowing outline instead), generous negative space between rows/items.
+(define (space-metrics)
+  (hasheq
+   'radius-ctrl 1 'radius-item 1 'radius-card 2 'radius-menu 2 'radius-box 1
+   'ctrl-height 30
+   'button-min-width 88 'button-pad-x 22 'button-pad-y 8
+   'box-size 16 'box-gap 10 'row-gap 12
+   'slider-thumb 14 'slider-track 2
+   'gauge-height 3
+   'tab-height 32 'tab-pad 22
+   'menu-item-height 30 'menu-pad 6 'menu-sep-height 9
+   'scrollbar-thumb 2 'scrollbar-thumb-hot 3
+   'stroke 1.0 'focus-width 1.0 'focus-gap 3.0
+   'elev-ctrl 0 'elev-menu 0 'elev-dialog 0
+   'motion-fast 80 'motion-menu-in 90 'motion-menu-out 80
+   'motion-dialog-in 110 'motion-dialog-out 90
+   'edge? 0 'shadows? 0))
+
+(define token-variants '(modern classic medieval space))
 
 ;; (tokens variant scheme contrast os) -> tokset
 (define (tokens variant scheme contrast os)
   (define classic? (eq? variant 'classic))
-  (define hc? (and (not classic?) (eq? contrast 'high)))
+  (define medieval? (eq? variant 'medieval))
+  (define space? (eq? variant 'space))
+  (define hc? (and (not classic?) (not medieval?) (not space?) (eq? contrast 'high)))
   (define dark? (eq? scheme 'dark))
-  (tokset (if classic? 'classic 'modern) (if dark? 'dark 'light) (if hc? 'high 'normal) os
-          (cond [classic? (if dark? classic-dark-colors classic-light-colors)]
-                [hc? (if dark? hc-dark-colors hc-light-colors)]
-                [else (if dark? dark-colors light-colors)])
-          (cond [classic? (classic-metrics)]
-                [hc? (hc-metrics os)]
-                [else (modern-metrics os)])))
+  (cond
+    [medieval? (tokset 'medieval 'light 'normal os medieval-colors (medieval-metrics))]
+    [space? (tokset 'space 'dark 'normal os space-colors (space-metrics))]
+    [else
+     (tokset (if classic? 'classic 'modern) (if dark? 'dark 'light) (if hc? 'high 'normal) os
+             (cond [classic? (if dark? classic-dark-colors classic-light-colors)]
+                   [hc? (if dark? hc-dark-colors hc-light-colors)]
+                   [else (if dark? dark-colors light-colors)])
+             (cond [classic? (classic-metrics)]
+                   [hc? (hc-metrics os)]
+                   [else (modern-metrics os)]))]))
 
 (define (color-tuple ts key) (hash-ref (tokset-colors ts) key))
 (define (color-token ts key) (color-tuple ts key))

@@ -10,6 +10,9 @@
 ;;   PLT_SKIA_THEME=classic     the look before the tokens (Fluent, radius 4, no shadows)
 ;;   PLT_SKIA_THEME=high-contrast   modern high-contrast palette (also: the host's setting,
 ;;                              or PLT_SKIA_HIGH_CONTRAST=1)
+;;   PLT_SKIA_THEME=medieval    OPT-IN decorative theme: stone/wood/parchment, carved borders
+;;   PLT_SKIA_THEME=space       OPT-IN decorative theme: sci-fi HUD, glowing thin borders
+;;                              (medieval/space are not safe defaults -- see tokens.rkt)
 (require racket/class
          racket/draw
          "tokens.rkt"
@@ -59,6 +62,11 @@
 (define (compute-tokset)
   (define v (let ([s (getenv "PLT_SKIA_THEME")]) (and s (string-downcase s))))
   (define classic? (equal? v "classic"))
+  (define variant
+    (cond [classic? 'classic]
+          [(equal? v "medieval") 'medieval]   ; opt-in decorative (tokens.rkt)
+          [(equal? v "space") 'space]         ; opt-in decorative (tokens.rkt)
+          [else 'modern]))
   (define scheme
     (cond [(equal? v "dark") 'dark]
           [(equal? v "light") 'light]
@@ -70,7 +78,7 @@
             (host-flag 'high-contrast?))
         'high
         'normal))
-  (tokens (if classic? 'classic 'modern) scheme contrast (system-type)))
+  (tokens variant scheme contrast (system-type)))
 
 (define (->color v)
   (make-object color% (inexact->exact (round (vector-ref v 0))) (inexact->exact (round (vector-ref v 1)))
@@ -103,6 +111,10 @@
 (define (M k) (metric-token ts k))
 (define (dark-theme?) (eq? (tokset-scheme ts) 'dark))
 (define (classic-theme?) (eq? (tokset-variant ts) 'classic))
+;; the two opt-in decorative themes (tokens.rkt): each draws control surfaces and focus
+;; differently, not just with different colours -- see draw-ctrl-surface below.
+(define (medieval-theme?) (eq? (tokset-variant ts) 'medieval))
+(define (space-theme?) (eq? (tokset-variant ts) 'space))
 
 ;; motion durations in ms, 0 with Reduce Motion (or PLT_SKIA_ANIMATIONS=0)
 (define (motion-ms key)
@@ -119,24 +131,41 @@
     (m (send c1 blue) (send c2 blue))
     (+ (* (send c1 alpha) (- 1 t)) (* (send c2 alpha) t))))
 
+;; the same colour at a different alpha (used to stack the "space" theme's glow outlines)
+(define (with-alpha c a)
+  (make-object color% (send c red) (send c green) (send c blue) a))
+
 ;; ------------------------------------------------------------ fonts
 
+;; The decorative themes ask for a serif (medieval, "castle/tavern") or monospace (space,
+;; "technical HUD") face. No such font is bundled with racket-gui (SKIA.md only documents
+;; PLT_SKIA_CONTROL_FONT as a face override), so these fall back to system faces that ship
+;; with the OS: Georgia (a system serif) and Menlo (a system monospace) on macOS, with
+;; generic family fallbacks ('roman / 'modern) so a host without those exact faces still
+;; gets some serif/monospace face rather than silently staying on the UI font.
 (define control-font-face
   (or (getenv "PLT_SKIA_CONTROL_FONT")
-      (case (system-type)
-        [(macosx) ".AppleSystemUIFont"]
-        [(windows) "Segoe UI"]
-        [else "Sans"])))
-(define control-font-size 13)
+      (cond
+        [(medieval-theme?) "Georgia"]
+        [(space-theme?) "Menlo"]
+        [else (case (system-type)
+                [(macosx) ".AppleSystemUIFont"]
+                [(windows) "Segoe UI"]
+                [else "Sans"])])))
+(define control-font-family
+  (cond [(medieval-theme?) 'roman]
+        [(space-theme?) 'modern]
+        [else 'system]))
+(define control-font-size (if (medieval-theme?) 14 13))
 
 (define control-font
-  (make-font #:size control-font-size #:face control-font-face #:family 'system
+  (make-font #:size control-font-size #:face control-font-face #:family control-font-family
              #:size-in-pixels? #t))
 (define control-font-bold
-  (make-font #:size control-font-size #:face control-font-face #:family 'system
+  (make-font #:size control-font-size #:face control-font-face #:family control-font-family
              #:weight 'semibold #:size-in-pixels? #t))
 (define small-control-font
-  (make-font #:size (- control-font-size 2) #:face control-font-face #:family 'system
+  (make-font #:size (- control-font-size 2) #:face control-font-face #:family control-font-family
              #:size-in-pixels? #t))
 
 (define measure-dc (make-object bitmap-dc% (make-bitmap 1 1)))
@@ -298,13 +327,31 @@
 (define (draw-ctrl-surface dc x y w h r fill border
                            #:edge [edge (T 'ctrl-edge)] #:highlight? [hl? #t])
   (fill-rrect dc x y w h r fill)
-  (when border (stroke-rrect dc x y w h r border))
-  (unless (classic-theme?)
-    (when (and edge (positive? (M 'edge?)) (> h 8))
-      (call-with-clip dc x (+ y (- h 1.0)) w 1.0
-                      (lambda () (stroke-rrect dc x y w h r edge))))
-    (when (and hl? (> h 8) (> w (* 2 r)) (positive? (M 'edge?)))
-      (draw-line dc (+ x r) (+ y 1.5) (- (+ x w) r) (+ y 1.5) (T 'highlight) 1.0))))
+  (when border (stroke-rrect dc x y w h r border (M 'stroke)))
+  (cond
+    [(classic-theme?) (void)]
+    [(medieval-theme?)
+     ;; a carved groove: an inset bevel line makes the thick outer border (M 'stroke, drawn
+     ;; above) read as a double-line carved edge rather than a single fat rule.
+     (define b (or border edge))
+     (when (and b (> w 14) (> h 14))
+       (define inset (max 4 (M 'stroke)))
+       (stroke-rrect dc (+ x inset) (+ y inset) (- w (* 2 inset)) (- h (* 2 inset))
+                     (max 0 (- r 2)) b 1.0))]
+    [(space-theme?)
+     ;; a thin glowing outline in place of a drop shadow: a few translucent strokes, fading
+     ;; outward, stacked around the (already sharp-cornered) control.
+     (define g (or edge (T 'ctrl-border)))
+     (when (and g (> w 4) (> h 4))
+       (for ([k (in-list '(1 2 3))])
+         (stroke-rrect dc (- x k) (- y k) (+ w (* 2 k)) (+ h (* 2 k)) (+ r k)
+                       (with-alpha g (max 0.12 (- 0.55 (* k 0.15)))) 1.0)))]
+    [else
+     (when (and edge (positive? (M 'edge?)) (> h 8))
+       (call-with-clip dc x (+ y (- h 1.0)) w 1.0
+                       (lambda () (stroke-rrect dc x y w h r edge))))
+     (when (and hl? (> h 8) (> w (* 2 r)) (positive? (M 'edge?)))
+       (draw-line dc (+ x r) (+ y 1.5) (- (+ x w) r) (+ y 1.5) (T 'highlight) 1.0))]))
 
 ;; a type-scale role ('caption 'body 'body-strong 'subtitle 'title 'display) as a font
 (define type-fonts (make-hasheq))
@@ -312,7 +359,7 @@
   (hash-ref! type-fonts role
              (lambda ()
                (define spec (hash-ref type-scale role (hash-ref type-scale 'body)))
-               (make-font #:size (car spec) #:face control-font-face #:family 'system
+               (make-font #:size (car spec) #:face control-font-face #:family control-font-family
                           #:weight (caddr spec) #:size-in-pixels? #t))))
 
 (define (draw-check-mark dc x y s color)
