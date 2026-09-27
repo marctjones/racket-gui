@@ -13,6 +13,7 @@
          racket/lazy-require
          "scrollbar.rkt"
          "panel.rkt"
+         "a11y.rkt"
          "../common/backing-dc.rkt"
          "../common/canvas-mixin.rkt"
          "../common/event.rkt"
@@ -561,6 +562,26 @@
                    (not (send ed is-locked?))))))
      (define/override (can-be-responder?)
        (and wants-focus? (is-enabled-to-root?)))
+
+     ;; minimal: a canvas showing a text editor (text-field%, combo-field%) is
+     ;; a text-field node (racket-gui#41 basic scope: role/state only, no
+     ;; value/lines/caret/selection -- reading the live editor text here has
+     ;; hit real lock contention with some editors' get-text, not worth
+     ;; chasing for this basic pass; see SKIA.md and racket-gui#42)
+     (define/override (get-a11y-node)
+       (and (object-method-arity-includes? this 'get-editor 0)
+            (let ([ed (send this get-editor)])
+              (and ed
+                   (object-method-arity-includes? ed 'get-start-position 0)
+                   ;; a leaf: don't walk into the editor canvas's own
+                   ;; internal scrolling sub-canvas (it wraps another
+                   ;; text-editing canvas, which would otherwise recurse
+                   ;; into an unbounded chain of nested text-field nodes)
+                   (make-a11y-node
+                    #:role 'text-field #:view (get-view)
+                    #:state (append (if (is-enabled-to-root?) null '(disabled))
+                                    (if (has-keyboard-focus?) '(focused) null))
+                    #:children (lambda () null))))))
 
      (define/override (get-default-cursor)
        (and is-combo? 'arrow))
