@@ -412,6 +412,13 @@
       (refresh-all-children))
     (define/public (refresh-all-children) (void))
 
+    ;; ------------------------------------------------------------
+    ;; accessibility (a11y.rkt, racket-gui#41): #f means "not itself a
+    ;; semantic element" -- its view's subviews are still walked. Widgets
+    ;; override this; plain containers (panels, the root view's owner) leave
+    ;; it #f so their children are hoisted into their parent's node.
+    (define/public (get-a11y-node) #f)
+
     (define cursor #f)
     (define/public (set-cursor c)
       (unless (eq? c cursor)
