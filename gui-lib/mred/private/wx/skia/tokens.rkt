@@ -7,7 +7,17 @@
 ;; radii, heights, padding, focus ring, hover/pressed/disabled states and accent colour.
 ;;
 ;; A token set is chosen by (variant, scheme, contrast, os):
-;;   variant  'modern (default) or 'classic (the pre-token look; PLT_SKIA_THEME=classic)
+;;   variant  'modern (default), 'classic (the pre-token look; PLT_SKIA_THEME=classic),
+;;            or one of three OPT-IN decorative themes that ignore scheme/contrast and
+;;            pin their own (each is one fixed mood, not a light/dark pair):
+;;              'steampunk (PLT_SKIA_THEME=steampunk) a deliberately loud brass/copper
+;;                demo theme -- proof the token architecture supports more than palette
+;;                tweaks
+;;              'medieval (PLT_SKIA_THEME=medieval) stone/wood/parchment, carved borders
+;;              'space (PLT_SKIA_THEME=space) sci-fi HUD, glowing thin borders
+;;            unlike modern/classic/high-contrast, nobody depends on an existing layout
+;;            when they deliberately opt into one of these, so each is free to set its
+;;            own proportions and control shapes too, not just repaint with new colours.
 ;;   scheme   'light or 'dark (PLT_SKIA_THEME=light|dark, else the host's appearance)
 ;;   contrast 'normal or 'high (host / PLT_SKIA_HIGH_CONTRAST=1; ignored by classic)
 ;;   os       'macosx (radii 6/10, 28 px controls) or anything else (4/8, Fluent)
@@ -132,6 +142,41 @@
      'status-error (rgb #xFF #x66 #x66) 'status-warn yellow
      'status-ok (rgb #x66 #xFF #x66) 'status-info (rgb #x66 #xCC #xFF))))
 
+;; The steampunk palette (racket-skia demo of the token architecture's range): warm
+;; brass/copper/bronze on a dark sepia leather background, in place of the Fluent
+;; blue/grey. One look regardless of scheme/contrast (PLT_SKIA_THEME=steampunk) --
+;; the whole point is to be unmistakable at a glance, not another light/dark pair.
+(define steampunk-colors
+  (hasheq
+   ;; surfaces: dark leather / walnut
+   'bg (rgb #x2A #x1C #x12) 'card (rgb #x38 #x27 #x18) 'card-alt (rgb #x32 #x22 #x14)
+   'card-border (rgb #x6B #x44 #x1E) 'window-border (rgb #x8B #x5A #x2B)
+   'field (rgb #x20 #x15 #x0B)
+   ;; text: aged parchment / tan
+   'text (rgb #xEE #xDA #xB0) 'text2 (rgb #xC2 #x9E #x66) 'text-dis (rgb #x6E #x5A #x42)
+   ;; controls: bronze/brass plates
+   'ctrl (rgb #x4A #x35 #x1F) 'ctrl-hover (rgb #x5C #x43 #x27) 'ctrl-press (rgb #x36 #x27 #x15)
+   'ctrl-dis (rgb #x2E #x22 #x15)
+   'ctrl-border (rgb #x8B #x69 #x14) 'ctrl-edge (rgb #x22 #x17 #x0C)
+   'ctrl-border-strong (rgb #xD9 #xB0 #x3C) 'track (rgb #x5C #x40 #x20)
+   'highlight (rgba #x50 #xFF #xD9 #x8A)                              ; warm top highlight
+   ;; accent: glowing copper/gold (checked, default button, selection)
+   'accent (rgb #xC9 #x8A #x1E) 'accent-hover (rgb #xDB #xA0 #x38)
+   'accent-press (rgb #xA8 #x72 #x12) 'accent-dis (rgb #x5C #x4E #x2E)
+   'accent-edge (rgb #x7A #x51 #x0C) 'on-accent (rgb #x24 #x17 #x08)
+   ;; menus, selection, focus
+   'menu (rgb #x32 #x22 #x14) 'menu-border (rgb #x8B #x69 #x14)
+   'sub-hover (rgba #x30 #xD9 #xB0 #x3C) 'sub-press (rgba #x50 #xD9 #xB0 #x3C)
+   'sel (rgba #x55 #xC9 #x8A #x1E) 'sel-solid (rgb #x8B #x5A #x1E)
+   'focus (rgb #xFF #xC1 #x4D) 'focus-gap (rgb #x2A #x1C #x12)
+   ;; overlays: heavier, dramatic shadows (an oiled, riveted look)
+   'shadow (rgba #x90 #x00 #x00 #x00) 'scrim (rgba #xAA #x00 #x00 #x00)
+   'scroll-thumb (rgba #xB0 #xD9 #xB0 #x3C) 'scroll-track (rgba #x30 #x00 #x00 #x00)
+   ;; status: rust, amber, verdigris, brass
+   'close-hover (rgb #xA6 #x3A #x2A)
+   'status-error (rgb #xE4 #x57 #x2E) 'status-warn (rgb #xFF #xB0 #x00)
+   'status-ok (rgb #x7A #x93 #x3D) 'status-info (rgb #xC9 #x8A #x1E)))
+
 ;; The classic palettes are the original theme's, unchanged (PLT_SKIA_THEME=classic).
 (define (classic-of modern)
   (for/fold ([h modern]) ([(k v) (in-hash
@@ -208,20 +253,156 @@
                                                               'stroke 1.0))])
     (hash-set h k v)))
 
-(define token-variants '(modern classic))
+;; steampunk metrics: heavier strokes, a slightly tighter radius (plate-and-rivet
+;; corners read better with less rounding), deeper elevation for a dramatic, oiled-
+;; machinery feel. Built from modern-metrics so it carries every metric key modern
+;; has (draw-ctrl-surface etc. index blindly); 'rivet is the one new key it adds,
+;; the corner-rivet dot radius that theme.rkt's draw-ctrl-surface reads.
+;; Steampunk is opt-in and decorative (never anyone's default), so unlike every other
+;; entry here it doesn't have to share modern's proportions -- only its palette and
+;; borders differ. It reads as riveted machinery best chunkier throughout: taller and
+;; wider controls, fatter tracks and thumbs, more generous gaps, heavier strokes. Still
+;; built from modern-metrics (so it carries every metric key the drawing code indexes
+;; blindly) with a much larger override set than the other variants use.
+(define (steampunk-metrics os)
+  (for/fold ([h (modern-metrics os)])
+            ([(k v) (in-hash (hasheq 'radius-ctrl 3 'radius-item 3 'radius-card 5 'radius-menu 5 'radius-box 3
+                                      ;; chunkier control sizes -- solid machinery, not delicate Fluent
+                                      'ctrl-height 36 'button-min-width 88 'button-pad-x 22 'button-pad-y 11
+                                      'box-size 22 'box-gap 10 'row-gap 9
+                                      'slider-thumb 24 'slider-track 7
+                                      'gauge-height 10
+                                      'tab-height 42 'tab-pad 20
+                                      'menu-item-height 34 'menu-pad 6 'menu-sep-height 12
+                                      'scrollbar-thumb 7 'scrollbar-thumb-hot 10
+                                      ;; heavier strokes and a stronger focus ring
+                                      'stroke 2.0 'focus-width 3.0
+                                      ;; deeper elevation for a dramatic, oiled-machinery feel
+                                      'elev-ctrl 5 'elev-menu 22 'elev-dialog 36
+                                      'rivet 3.0
+                                      'edge? 1 'shadows? 1))])
+    (hash-set h k v)))
+
+;; ---------------------------------------------------------------- decorative themes
+;; "medieval" and "space" are OPT-IN, deliberately-not-safe-default themes
+;; (PLT_SKIA_THEME=medieval / =space): unlike modern/classic/high-contrast, nobody depends on
+;; an existing layout when they deliberately pick one of these, so each is free to set its own
+;; proportions and control shapes -- not just repaint the existing ones with new colours. Each
+;; has a single fixed palette (no light/dark split) since "castle" and "HUD" are each one mood;
+;; the `tokens` function below pins the scheme itself so the host's light/dark setting -- or
+;; a stray PLT_SKIA_THEME=dark/light -- can't flip them (steampunk, above, does the same).
+
+;; stone/wood/parchment: warm parchment surfaces, oak-brown controls, a deep red accent, gold
+;; focus ring. Controls are drawn *dark* (oak) on a *light* (parchment) field -- inverted from
+;; the modern light palette -- which alone keeps this from reading as "brown modern".
+(define medieval-colors
+  (hasheq
+   'bg (rgb #xE8 #xDC #xBC) 'card (rgb #xF2 #xE7 #xC8) 'card-alt (rgb #xDF #xCD #xA0)
+   'card-border (rgb #x3A #x26 #x12) 'window-border (rgb #x2A #x1B #x0C) 'field (rgb #xF6 #xEF #xDA)
+   'text (rgb #x2A #x1B #x0C) 'text2 (rgb #x5C #x46 #x2C) 'text-dis (rgb #xA8 #x99 #x78)
+   'ctrl (rgb #x8B #x5A #x2B) 'ctrl-hover (rgb #x9F #x6C #x39) 'ctrl-press (rgb #x5C #x3B #x1B)
+   'ctrl-dis (rgb #xC9 #xBB #x98)
+   'ctrl-border (rgb #x2A #x1B #x0C) 'ctrl-edge (rgb #x18 #x0E #x06)
+   'ctrl-border-strong (rgb #x18 #x0E #x06) 'track (rgb #x8B #x5A #x2B)
+   'highlight (rgba #x50 255 244 214)
+   'accent (rgb #x7A #x1F #x1F) 'accent-hover (rgb #x91 #x2A #x2A)
+   'accent-press (rgb #x5A #x15 #x15) 'accent-dis (rgb #xB2 #x9A #x84)
+   'accent-edge (rgb #x36 #x0B #x0B) 'on-accent (rgb #xF6 #xEF #xDA)
+   'menu (rgb #xF2 #xE7 #xC8) 'menu-border (rgb #x3A #x26 #x12)
+   'sub-hover (rgba #x20 #x3A #x26 #x12) 'sub-press (rgba #x38 #x3A #x26 #x12)
+   'sel (rgba #x55 #x7A #x1F #x1F) 'sel-solid (rgb #x7A #x1F #x1F)
+   'focus (rgb #xC9 #xA2 #x27) 'focus-gap (rgb #xF6 #xEF #xDA)
+   'shadow (rgba #x60 #x18 #x0E #x06) 'scrim (rgba #x70 #x18 #x0E #x06)
+   'scroll-thumb (rgba #xB0 #x3A #x26 #x12) 'scroll-track (rgba #x30 #x18 #x0E #x06)
+   'close-hover (rgb #xC4 #x2B #x1C)
+   'status-error (rgb #x7A #x1F #x1F) 'status-warn (rgb #xC9 #xA2 #x27)
+   'status-ok (rgb #x2F #x52 #x33) 'status-info (rgb #x35 #x4A #x6B)))
+
+;; chunky, heavy-timber proportions: a thick 3 px carved border (theme.rkt adds a second,
+;; inset line to make it a double groove), big control heights and generous padding.
+(define (medieval-metrics)
+  (hasheq
+   'radius-ctrl 3 'radius-item 3 'radius-card 4 'radius-menu 4 'radius-box 3
+   'ctrl-height 40
+   'button-min-width 100 'button-pad-x 24 'button-pad-y 12
+   'box-size 22 'box-gap 10 'row-gap 10
+   'slider-thumb 24 'slider-track 8
+   'gauge-height 12
+   'tab-height 44 'tab-pad 20
+   'menu-item-height 36 'menu-pad 6 'menu-sep-height 11
+   'scrollbar-thumb 8 'scrollbar-thumb-hot 10
+   'stroke 3.0 'focus-width 3.0 'focus-gap 2.0
+   'elev-ctrl 4 'elev-menu 18 'elev-dialog 32
+   'motion-fast 130 'motion-menu-in 150 'motion-menu-out 120
+   'motion-dialog-in 180 'motion-dialog-out 150
+   'edge? 1 'shadows? 1))
+
+;; sci-fi HUD: near-black surfaces, a thin electric-cyan accent, near-black text on the
+;; accent (not white) for a "readout" feel. No warm colours anywhere.
+(define space-colors
+  (hasheq
+   'bg (rgb #x05 #x07 #x0A) 'card (rgb #x09 #x0D #x13) 'card-alt (rgb #x0C #x11 #x19)
+   'card-border (rgb #x16 #x36 #x42) 'window-border (rgb #x0E #x18 #x20) 'field (rgb #x06 #x0A #x10)
+   'text (rgb #xE4 #xF6 #xFF) 'text2 (rgb #x7F #xA8 #xB8) 'text-dis (rgb #x36 #x46 #x4E)
+   'ctrl (rgb #x0C #x15 #x1F) 'ctrl-hover (rgb #x12 #x22 #x32) 'ctrl-press (rgb #x07 #x0F #x17)
+   'ctrl-dis (rgb #x0A #x0E #x14)
+   'ctrl-border (rgb #x2B #xC8 #xE8) 'ctrl-edge (rgb #x00 #xA8 #xC0)
+   'ctrl-border-strong (rgb #x6F #xE9 #xFF) 'track (rgb #x12 #x30 #x40)
+   'highlight (rgba #x30 255 255 255)
+   'accent (rgb #x00 #xE5 #xFF) 'accent-hover (rgb #x4D #xEF #xFF)
+   'accent-press (rgb #x00 #xB8 #xCC) 'accent-dis (rgb #x27 #x49 #x54)
+   'accent-edge (rgb #x00 #xA8 #xC0) 'on-accent (rgb #x01 #x08 #x0B)
+   'menu (rgb #x08 #x0C #x12) 'menu-border (rgb #x16 #x36 #x42)
+   'sub-hover (rgba #x22 0 #xE5 #xFF) 'sub-press (rgba #x38 0 #xE5 #xFF)
+   'sel (rgba #x40 0 #xE5 #xFF) 'sel-solid (rgb #x00 #x6E #x7D)
+   'focus (rgb #x00 #xE5 #xFF) 'focus-gap (rgb #x05 #x07 #x0A)
+   'shadow (rgba 0 0 0 0) 'scrim (rgba #xB0 0 0 0)
+   'scroll-thumb (rgba #xA0 #x00 #xE5 #xFF) 'scroll-track (rgba #x20 0 #xE5 #xFF)
+   'close-hover (rgb #xFF #x3B #x57)
+   'status-error (rgb #xFF #x3B #x6B) 'status-warn (rgb #xFF #xC8 #x57)
+   'status-ok (rgb #x39 #xFF #x88) 'status-info (rgb #x00 #xE5 #xFF)))
+
+;; sleek, sharp-cornered, thin-stroked: radii near 0, no soft shadows (theme.rkt draws a
+;; glowing outline instead), generous negative space between rows/items.
+(define (space-metrics)
+  (hasheq
+   'radius-ctrl 1 'radius-item 1 'radius-card 2 'radius-menu 2 'radius-box 1
+   'ctrl-height 30
+   'button-min-width 88 'button-pad-x 22 'button-pad-y 8
+   'box-size 16 'box-gap 10 'row-gap 12
+   'slider-thumb 14 'slider-track 2
+   'gauge-height 3
+   'tab-height 32 'tab-pad 22
+   'menu-item-height 30 'menu-pad 6 'menu-sep-height 9
+   'scrollbar-thumb 2 'scrollbar-thumb-hot 3
+   'stroke 1.0 'focus-width 1.0 'focus-gap 3.0
+   'elev-ctrl 0 'elev-menu 0 'elev-dialog 0
+   'motion-fast 80 'motion-menu-in 90 'motion-menu-out 80
+   'motion-dialog-in 110 'motion-dialog-out 90
+   'edge? 0 'shadows? 0))
+
+(define token-variants '(modern classic steampunk medieval space))
 
 ;; (tokens variant scheme contrast os) -> tokset
 (define (tokens variant scheme contrast os)
   (define classic? (eq? variant 'classic))
-  (define hc? (and (not classic?) (eq? contrast 'high)))
+  (define steampunk? (eq? variant 'steampunk))
+  (define medieval? (eq? variant 'medieval))
+  (define space? (eq? variant 'space))
+  (define hc? (and (not classic?) (not steampunk?) (not medieval?) (not space?) (eq? contrast 'high)))
   (define dark? (eq? scheme 'dark))
-  (tokset (if classic? 'classic 'modern) (if dark? 'dark 'light) (if hc? 'high 'normal) os
-          (cond [classic? (if dark? classic-dark-colors classic-light-colors)]
-                [hc? (if dark? hc-dark-colors hc-light-colors)]
-                [else (if dark? dark-colors light-colors)])
-          (cond [classic? (classic-metrics)]
-                [hc? (hc-metrics os)]
-                [else (modern-metrics os)])))
+  (cond
+    [steampunk? (tokset 'steampunk 'dark 'normal os steampunk-colors (steampunk-metrics os))]
+    [medieval? (tokset 'medieval 'light 'normal os medieval-colors (medieval-metrics))]
+    [space? (tokset 'space 'dark 'normal os space-colors (space-metrics))]
+    [else
+     (tokset (if classic? 'classic 'modern) (if dark? 'dark 'light) (if hc? 'high 'normal) os
+             (cond [classic? (if dark? classic-dark-colors classic-light-colors)]
+                   [hc? (if dark? hc-dark-colors hc-light-colors)]
+                   [else (if dark? dark-colors light-colors)])
+             (cond [classic? (classic-metrics)]
+                   [hc? (hc-metrics os)]
+                   [else (modern-metrics os)]))]))
 
 (define (color-tuple ts key) (hash-ref (tokset-colors ts) key))
 (define (color-token ts key) (color-tuple ts key))
