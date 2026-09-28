@@ -33,10 +33,28 @@
          color-pairs-to-check
          type-scale
          motion-token
+         decor-token
          (struct-out tokset))
 
 ;; colors are (vector r g b a) with a in 0.0 .. 1.0; theme.rkt turns them into color%
-(struct tokset (variant scheme contrast os colors metrics) #:transparent)
+;; `decor` holds the non-numeric, non-colour look of a variant -- pure data, so the drawing
+;; code (theme.rkt) dispatches on it instead of asking "which theme is this?":
+;;   'surface     symbol naming how draw-ctrl-surface finishes a control's surface after the
+;;                fill and outer border. theme.rkt keeps a table of painters keyed by these
+;;                symbols: 'edge (modern/high-contrast: darker bottom edge + top highlight),
+;;                'flat (classic: nothing), 'plated (steampunk: bevel + corner rivets),
+;;                'grooved (medieval: inset carved line), 'halo (space: fading glow outline)
+;;   'accent-glow #f, or (cons spread strength): checked/selected/default controls get a soft
+;;                coloured bloom (theme.rkt's draw-glow) behind their accent fill
+;; A new decorative theme = a `decor` here (reusing a painter, or naming a new one that it
+;; registers in theme.rkt) -- no per-theme branch in theme.rkt's drawing or in any control.
+(struct tokset (variant scheme contrast os colors metrics decor) #:transparent)
+
+(define modern-decor (hasheq 'surface 'edge 'accent-glow #f))
+(define classic-decor (hasheq 'surface 'flat 'accent-glow #f))
+(define steampunk-decor (hasheq 'surface 'plated 'accent-glow '(5 . 0.55)))
+(define medieval-decor (hasheq 'surface 'grooved 'accent-glow #f))
+(define space-decor (hasheq 'surface 'halo 'accent-glow #f))
 
 (define (rgb r g b) (vector r g b 1.0))
 (define (rgba a r g b) (vector r g b (/ a 255.0)))
@@ -392,9 +410,9 @@
   (define hc? (and (not classic?) (not steampunk?) (not medieval?) (not space?) (eq? contrast 'high)))
   (define dark? (eq? scheme 'dark))
   (cond
-    [steampunk? (tokset 'steampunk 'dark 'normal os steampunk-colors (steampunk-metrics os))]
-    [medieval? (tokset 'medieval 'light 'normal os medieval-colors (medieval-metrics))]
-    [space? (tokset 'space 'dark 'normal os space-colors (space-metrics))]
+    [steampunk? (tokset 'steampunk 'dark 'normal os steampunk-colors (steampunk-metrics os) steampunk-decor)]
+    [medieval? (tokset 'medieval 'light 'normal os medieval-colors (medieval-metrics) medieval-decor)]
+    [space? (tokset 'space 'dark 'normal os space-colors (space-metrics) space-decor)]
     [else
      (tokset (if classic? 'classic 'modern) (if dark? 'dark 'light) (if hc? 'high 'normal) os
              (cond [classic? (if dark? classic-dark-colors classic-light-colors)]
@@ -402,11 +420,13 @@
                    [else (if dark? dark-colors light-colors)])
              (cond [classic? (classic-metrics)]
                    [hc? (hc-metrics os)]
-                   [else (modern-metrics os)]))]))
+                   [else (modern-metrics os)])
+             (if classic? classic-decor modern-decor))]))
 
 (define (color-tuple ts key) (hash-ref (tokset-colors ts) key))
 (define (color-token ts key) (color-tuple ts key))
 (define (metric-token ts key) (hash-ref (tokset-metrics ts) key))
+(define (decor-token ts key) (hash-ref (tokset-decor ts) key))
 
 ;; motion: milliseconds, zero when Reduce Motion is on
 (define (motion-token ts key reduce-motion?)

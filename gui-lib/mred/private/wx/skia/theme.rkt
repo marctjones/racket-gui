@@ -53,6 +53,7 @@
                       draw-shadow
                       draw-ctrl-surface
                       draw-glow
+                      draw-accent-glow
                       draw-check-mark
                       draw-chevron
                       draw-label
@@ -378,56 +379,75 @@
   (send dc set-brush (make-brush #:color color))
   (send dc draw-ellipse (- cx rr) (- cy rr) (* 2 rr) (* 2 rr)))
 
-;; The surface of a control: fill, hairline border, and (modern look) a darker bottom edge
-;; and a 1 px inner highlight at the top, which give the control depth without a shadow.
-;; The steampunk look instead draws a bevelled inner border plus four corner rivets, for a
-;; riveted-metal-plate read -- an obviously different geometry, not just different colours.
+;; The surface of a control: fill, hairline border, then a finish chosen by the token set's
+;; 'surface decor (tokens.rkt) from `surface-painters` below. The modern look's finish is a
+;; darker bottom edge and a 1 px inner highlight at the top, which give the control depth
+;; without a shadow; the decorative themes draw an obviously different geometry (steampunk's
+;; riveted plate, medieval's carved groove, space's glowing halo), not just other colours.
 ;; `edge` is a colour or #f (defaults to the ctrl-edge token).
 (define (draw-ctrl-surface dc x y w h r fill border
                            #:edge [edge (T 'ctrl-edge)] #:highlight? [hl? #t])
   (fill-rrect dc x y w h r fill)
-  ;; Border width now honours the theme's own 'stroke metric (modern/classic/high-contrast
-  ;; are all 1.0, same as the previous hard-coded default, so this is a no-op for them;
-  ;; medieval's 3.0 and steampunk's 2.0 now actually thicken the outer border they already
-  ;; declared -- steampunk's border was 1px on its own branch, so this merge makes it 2px,
-  ;; consistent with steampunk's own "heavier strokes throughout" design intent).
+  ;; Border width honours the theme's own 'stroke metric (modern/classic/high-contrast
+  ;; are all 1.0; medieval's 3.0 and steampunk's 2.0 thicken the outer border).
   (when border (stroke-rrect dc x y w h r border (M 'stroke)))
-  (cond
-    [(steampunk-theme?)
-     (when (and (>= w 40) (>= h 20))
-       ;; inner bevel line, then a rivet dot inset from each corner
-       (define bevel (or edge (T 'ctrl-edge)))
-       (when bevel (stroke-rrect dc (+ x 3) (+ y 3) (- w 6) (- h 6) (max 0 (- r 2)) bevel 1.0))
-       (define rr (M 'rivet))
-       (define inset (+ rr 4))
-       (define rc (T 'ctrl-border-strong))
-       (draw-rivet dc (+ x inset) (+ y inset) rr rc)
-       (draw-rivet dc (- (+ x w) inset) (+ y inset) rr rc)
-       (draw-rivet dc (+ x inset) (- (+ y h) inset) rr rc)
-       (draw-rivet dc (- (+ x w) inset) (- (+ y h) inset) rr rc))]
-    [(classic-theme?) (void)]
-    [(medieval-theme?)
-     ;; a carved groove: an inset bevel line makes the thick outer border (M 'stroke, drawn
-     ;; above) read as a double-line carved edge rather than a single fat rule.
-     (define b (or border edge))
-     (when (and b (> w 14) (> h 14))
-       (define inset (max 4 (M 'stroke)))
-       (stroke-rrect dc (+ x inset) (+ y inset) (- w (* 2 inset)) (- h (* 2 inset))
-                     (max 0 (- r 2)) b 1.0))]
-    [(space-theme?)
-     ;; a thin glowing outline in place of a drop shadow: a few translucent strokes, fading
-     ;; outward, stacked around the (already sharp-cornered) control.
-     (define g (or edge (T 'ctrl-border)))
-     (when (and g (> w 4) (> h 4))
-       (for ([k (in-list '(1 2 3))])
-         (stroke-rrect dc (- x k) (- y k) (+ w (* 2 k)) (+ h (* 2 k)) (+ r k)
-                       (with-alpha g (max 0.12 (- 0.55 (* k 0.15)))) 1.0)))]
-    [else
-     (when (and edge (positive? (M 'edge?)) (> h 8))
-       (call-with-clip dc x (+ y (- h 1.0)) w 1.0
-                       (lambda () (stroke-rrect dc x y w h r edge))))
-     (when (and hl? (> h 8) (> w (* 2 r)) (positive? (M 'edge?)))
-       (draw-line dc (+ x r) (+ y 1.5) (- (+ x w) r) (+ y 1.5) (T 'highlight) 1.0))]))
+  ((hash-ref surface-painters (decor-token ts 'surface) paint-edge-surface)
+   dc x y w h r border edge hl?))
+
+;; What a surface style adds after the fill and the outer border: (dc x y w h r border edge
+;; hl?) -> void. Registered in `surface-painters` under the symbol a token set names in its
+;; 'surface decor; an unregistered name falls back to the modern 'edge finish.
+
+;; modern / high contrast: the bottom edge and top highlight (both off when the token set's
+;; 'edge? metric is 0, as in high contrast)
+(define (paint-edge-surface dc x y w h r border edge hl?)
+  (when (and edge (positive? (M 'edge?)) (> h 8))
+    (call-with-clip dc x (+ y (- h 1.0)) w 1.0
+                    (lambda () (stroke-rrect dc x y w h r edge))))
+  (when (and hl? (> h 8) (> w (* 2 r)) (positive? (M 'edge?)))
+    (draw-line dc (+ x r) (+ y 1.5) (- (+ x w) r) (+ y 1.5) (T 'highlight) 1.0)))
+
+;; classic: the plain fill and hairline, nothing more
+(define (paint-flat-surface dc x y w h r border edge hl?) (void))
+
+;; steampunk: an inner bevel line, then a rivet dot inset from each corner -- a
+;; riveted-metal-plate read
+(define (paint-plated-surface dc x y w h r border edge hl?)
+  (when (and (>= w 40) (>= h 20))
+    (define bevel (or edge (T 'ctrl-edge)))
+    (when bevel (stroke-rrect dc (+ x 3) (+ y 3) (- w 6) (- h 6) (max 0 (- r 2)) bevel 1.0))
+    (define rr (M 'rivet))
+    (define inset (+ rr 4))
+    (define rc (T 'ctrl-border-strong))
+    (draw-rivet dc (+ x inset) (+ y inset) rr rc)
+    (draw-rivet dc (- (+ x w) inset) (+ y inset) rr rc)
+    (draw-rivet dc (+ x inset) (- (+ y h) inset) rr rc)
+    (draw-rivet dc (- (+ x w) inset) (- (+ y h) inset) rr rc)))
+
+;; medieval: a carved groove -- an inset bevel line makes the thick outer border (M 'stroke,
+;; drawn by draw-ctrl-surface) read as a double-line carved edge rather than a single fat rule
+(define (paint-grooved-surface dc x y w h r border edge hl?)
+  (define b (or border edge))
+  (when (and b (> w 14) (> h 14))
+    (define inset (max 4 (M 'stroke)))
+    (stroke-rrect dc (+ x inset) (+ y inset) (- w (* 2 inset)) (- h (* 2 inset))
+                  (max 0 (- r 2)) b 1.0)))
+
+;; space: a thin glowing outline in place of a drop shadow -- a few translucent strokes,
+;; fading outward, stacked around the (already sharp-cornered) control
+(define (paint-halo-surface dc x y w h r border edge hl?)
+  (define g (or edge (T 'ctrl-border)))
+  (when (and g (> w 4) (> h 4))
+    (for ([k (in-list '(1 2 3))])
+      (stroke-rrect dc (- x k) (- y k) (+ w (* 2 k)) (+ h (* 2 k)) (+ r k)
+                    (with-alpha g (max 0.12 (- 0.55 (* k 0.15)))) 1.0))))
+
+(define surface-painters
+  (hasheq 'edge paint-edge-surface
+          'flat paint-flat-surface
+          'plated paint-plated-surface
+          'grooved paint-grooved-surface
+          'halo paint-halo-surface))
 
 ;; A glowing halo around a rounded rectangle, built the same way as draw-shadow but in
 ;; `color` instead of the shadow token -- steampunk's stand-in for a flat accent fill on
@@ -443,6 +463,13 @@
       (define a (* strength 0.6 (- (tt (sub1 k)) (tt k))))
       (send dc set-brush (make-brush #:color (make-object color% cr cg cb (min 1.0 a))))
       (send dc draw-rounded-rectangle (- x k) (- y k) (+ w (* 2 k)) (+ h (* 2 k)) (+ r k)))))
+
+;; The accent glow of the token set's 'accent-glow decor: draw-glow in the accent colour behind
+;; a checked/selected/default control, or nothing for the themes that have no glow. Callers
+;; draw it before the control's own surface and need no per-theme check.
+(define (draw-accent-glow dc x y w h r)
+  (define g (decor-token ts 'accent-glow))
+  (when g (draw-glow dc x y w h r (T 'accent) (car g) (cdr g))))
 
 ;; a type-scale role ('caption 'body 'body-strong 'subtitle 'title 'display) as a font
 (define type-fonts (make-hasheq))
