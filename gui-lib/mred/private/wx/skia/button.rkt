@@ -95,8 +95,8 @@
           (T (cond [(not en) 'ctrl-dis] [down 'ctrl-press] [hov 'ctrl-hover] [else 'ctrl]))))
     (define r (M 'radius-ctrl))
     (define raised? (and en (not down)))
-    (when (and accent? en (steampunk-theme?))
-      (draw-glow dc 0 0 w h r (T 'accent)))
+    (when (and accent? en)
+      (draw-accent-glow dc 0 0 w h r))
     (cond
       [accent? (draw-ctrl-surface dc 0 0 w h r fill #f
                                   #:edge (and raised? (T 'accent-edge)) #:highlight? raised?)]

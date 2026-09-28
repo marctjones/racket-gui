@@ -103,7 +103,7 @@
       (define hov? (eqv? hot i))
       (define pen-color
         (T (cond [(not ie) 'text-dis] [sel? (if (classic-theme?) 'accent 'accent-edge)] [else 'ctrl-border-strong])))
-      (when (and sel? ie (steampunk-theme?)) (draw-glow dc (+ x0 0.5) (+ dy 0.5) (- DOT* 1) (- DOT* 1) (/ DOT* 2) (T 'accent)))
+      (when (and sel? ie) (draw-accent-glow dc (+ x0 0.5) (+ dy 0.5) (- DOT* 1) (- DOT* 1) (/ DOT* 2)))
       (send dc set-pen (make-pen #:color pen-color #:width 1))
       (send dc set-brush (make-brush #:color (T (cond [(not ie) 'ctrl-dis] [sel? 'accent]
                                                       [(eqv? pressed i) 'ctrl-press]
