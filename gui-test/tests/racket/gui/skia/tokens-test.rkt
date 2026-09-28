@@ -6,7 +6,7 @@
          rackunit)
 
 (define (all-sets)
-  (for*/list ([variant '(modern classic)] [scheme '(light dark)] [contrast '(normal high)]
+  (for*/list ([variant '(modern classic steampunk)] [scheme '(light dark)] [contrast '(normal high)]
               [os '(macosx unix)])
     (tokens variant scheme contrast os)))
 
@@ -22,8 +22,9 @@
     (check-true (hash-has-key? (tokset-metrics ts) k) (format "~a has metric ~a" label k)))
   (for ([(k v) (in-hash (tokset-colors ts))])
     (check-true (and (vector? v) (= 4 (vector-length v))) (format "~a colour ~a" label k)))
-  ;; contrast (the classic palette is the historical one: only the modern sets are held to it)
-  (unless (eq? (tokset-variant ts) 'classic)
+  ;; contrast (the classic palette is the historical one, and steampunk is a deliberately
+  ;; loud decorative demo theme, not a safe default: only the modern sets are held to it)
+  (unless (memq (tokset-variant ts) '(classic steampunk))
     (for ([p (in-list color-pairs-to-check)])
       (define-values (fg bg min-ratio) (values (car p) (cadr p) (caddr p)))
       (define ratio (contrast-ratio (color-token ts fg) (color-token ts bg)))
