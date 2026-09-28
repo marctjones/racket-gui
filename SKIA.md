@@ -614,7 +614,7 @@ own event loops can be driven.
 | widget-bugs-test | the widget bugs racket-skia's old gallery toolkit had (tests/BUGS.md), on the real widgets: keys on empty list boxes, choices and combo fields, PageUp/PageDown, disabled controls (keys, focus, clicks, tab strip, Tab traversal), Tab into hidden panels and other tabs' pages, a button pressed while a popup opens; no handler raises |
 | tokens-test | the design tokens: same roles in every set, WCAG contrast of the colour pairs, radii per OS, Reduce Motion zeroes durations; widget tiers: `compatible` empty overlay for all 5 variants, tier composition (same colours/decor/keys), refined/redesigned deltas |
 | accessibility-test | racket-gui#41 (basic scope): the a11y tree over the widget gallery -- every button/check-box/radio-button/text-field/list-item node has a role, real bounds, and (for buttons/check boxes) a matching label/value |
-| widget-gallery-test | the widget gallery renders in light, dark, high-contrast and classic themes (window and accent pixels), and its shots (states, menu, dialog) are written |
+| widget-gallery-test | the widget gallery renders in light, dark, high-contrast and classic themes (also passes under `PLT_SKIA_WIDGET_TIER=refined` and `redesigned`) (window and accent pixels), and its shots (states, menu, dialog) are written |
 | metrics-test | `PLT_SKIA_METRICS`: input, frame, memory, first-frame records and the summarizer |
 | clipboard-cocoa-test | macOS: clipboard images through the host on a private pasteboard (PNG round trip, TIFF-only images from other applications, text) |
 | anim-test | `PLT_SKIA_ANIMATIONS=1`: menu and dialog fades, input during and right after them, time to visible/closed/next input |
