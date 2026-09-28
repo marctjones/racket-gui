@@ -52,6 +52,31 @@
               (send a get-width) (send a get-height) (round lw) (round lh)))))
 (define (send-class-name a) (object-name a))
 
+;; Geometry check (used to judge widget tiers, racket-skia #76): report a shown child that
+;; sticks out of its container's client area ("OUTSIDE") or that overlaps a shown sibling
+;; ("OVERLAP"), by more than a pixel. Compare the report between PLT_SKIA_WIDGET_TIER values.
+(define (layout-check app f)
+  (define (r a) (list (send a get-x) (send a get-y) (send a get-width) (send a get-height)))
+  (define (nm a) (format "~a~a" (object-name a) (let ([l (and (is-a? a window<%>) (send a get-label))]) (if (string? l) (format " ~s" l) ""))))
+  (let loop ([c f])
+    (when (and (is-a? c area-container<%>) (is-a? c window<%>))
+      (define kids (filter (lambda (k) (and (is-a? k window<%>) (send k is-shown?))) (send c get-children)))
+      (define-values (cw ch) (send c get-client-size))
+      (for ([k (in-list kids)])
+        (define-values (x y w h) (apply values (r k)))
+        (when (and (not (is-a? c frame%)) (not (is-a? c dialog%)) (or (> (+ x w) (+ cw 1)) (> (+ y h) (+ ch 1))))
+          (printf "OUTSIDE ~a: ~a at ~a,~a ~ax~a in ~ax~a\n" app (nm k) x y w h cw ch)))
+      (unless (is-a? c tab-panel%)
+        (for* ([ks (in-list (let l ([k kids]) (if (null? k) null (cons k (l (cdr k))))))]
+               #:when (pair? ks)
+               [b (in-list (cdr ks))])
+          (define a (car ks))
+          (define-values (ax ay aw ah) (apply values (r a)))
+          (define-values (bx by bw bh) (apply values (r b)))
+          (when (and (> (- (min (+ ax aw) (+ bx bw)) (max ax bx)) 1) (> (- (min (+ ay ah) (+ by bh)) (max ay by)) 1))
+            (printf "OVERLAP ~a: ~a ~a/~a and ~a ~a/~a\n" app (nm a) (list ax ay) (list aw ah) (nm b) (list bx by) (list bw bh)))))
+      (for ([k (in-list kids)]) (loop k)))))
+
 (define (run-app app dir name)
   (define spec (hash-ref apps app))
   (define before (skia-windows))
@@ -92,7 +117,8 @@
   (for ([w (in-list ws)] [i (in-naturals 1)])
     (skia-save-png w (build-path dir (format "~a-~a-~a.png" name app i))))
   (for ([f (in-list (top-level-frames es))] #:when (send f is-shown?))
-    (clip-check app f))
+    (clip-check app f)
+    (layout-check app f))
   (for ([w (in-list ws)]) (skia-close w))
   (pump-events)
   (printf "~a: ~a window(s)\n" app (length ws))
