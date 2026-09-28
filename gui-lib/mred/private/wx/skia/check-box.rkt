@@ -95,6 +95,7 @@
        (fill-rrect dc thumb-x thumb-y thumb-d thumb-d (/ thumb-d 2) (T (if value 'on-accent (if en 'ctrl-border-strong 'text-dis))))]
       [value
        (define f (T (cond [(not en) 'accent-dis] [down 'accent-press] [(is-hover?) 'accent-hover] [else 'accent])))
+       (when en (draw-accent-glow dc x0 by BOX* BOX* r))
        (draw-ctrl-surface dc x0 by BOX* BOX* r f #f #:edge #f #:highlight? #f)
        (draw-check-mark dc x0 by BOX* (T (if en 'on-accent 'card)))]
       [else

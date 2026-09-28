@@ -10,6 +10,12 @@
 ;;   PLT_SKIA_THEME=classic     the look before the tokens (Fluent, radius 4, no shadows)
 ;;   PLT_SKIA_THEME=high-contrast   modern high-contrast palette (also: the host's setting,
 ;;                              or PLT_SKIA_HIGH_CONTRAST=1)
+;;   PLT_SKIA_THEME=steampunk  a deliberately loud brass/copper/leather demo theme: riveted
+;;                              control plates and a glowing-copper accent, proving the
+;;                              token architecture stretches past palette tweaks
+;;   PLT_SKIA_THEME=medieval    OPT-IN decorative theme: stone/wood/parchment, carved borders
+;;   PLT_SKIA_THEME=space       OPT-IN decorative theme: sci-fi HUD, glowing thin borders
+;;                              (steampunk/medieval/space are not safe defaults -- see tokens.rkt)
 ;;
 ;; A second, independent selector picks the widget GEOMETRY tier (racket-skia widget-tiers):
 ;;   PLT_SKIA_WIDGET_TIER=compatible  (default) today's exact metrics; a pure rename of the
@@ -32,10 +38,14 @@
                       widget-tier
                       refined-tier?
                       redesigned-tier?
+                      steampunk-theme?
                       refresh-theme!
                       poll-theme!
                       theme-generation
                       theme-description
+                      set-current-skia-theme!
+                      current-skia-theme
+                      set-theme-repaint-hook!
                       motion-ms
                       type-font
                       control-font
@@ -55,6 +65,8 @@
                       focus-ring-inside
                       draw-shadow
                       draw-ctrl-surface
+                      draw-glow
+                      draw-accent-glow
                       draw-check-mark
                       draw-chevron
                       draw-label
@@ -76,12 +88,32 @@
     [("redesigned") 'redesigned]
     [else 'compatible]))
 
+;; Live theme-variant override (e.g. the racket-studio-tools "Studio > Theme" menu):
+;; a box holding a symbol from `token-variants`, or #f to follow PLT_SKIA_THEME (the
+;; env var stays the default so nothing changes for anyone not using the switcher).
+;; `set-current-skia-theme!` is the only public way to change it; it lives here (not
+;; as a plain top-level box) so every caller goes through the repaint trigger below.
+(define variant-override (box #f))
+
 ;; the token set for the environment now
 (define (compute-tokset)
   (define v (let ([s (getenv "PLT_SKIA_THEME")]) (and s (string-downcase s))))
-  (define classic? (equal? v "classic"))
+  ;; env-variant: the PLT_SKIA_THEME string mapped to a token-variants symbol; the live
+  ;; override (set-current-skia-theme!, e.g. from the racket-studio-tools "Studio > Theme"
+  ;; menu) takes precedence when set. Every predicate below derives from `variant` (never
+  ;; straight from `v`), so a live switch to a decorative theme is indistinguishable from
+  ;; launching with that PLT_SKIA_THEME value set.
+  (define env-variant (cond [(equal? v "classic") 'classic]
+                             [(equal? v "steampunk") 'steampunk]
+                             [(equal? v "medieval") 'medieval]   ; opt-in decorative (tokens.rkt)
+                             [(equal? v "space") 'space]         ; opt-in decorative (tokens.rkt)
+                             [else 'modern]))
+  (define variant (or (unbox variant-override) env-variant))
+  (define classic? (eq? variant 'classic))
+  (define steampunk? (eq? variant 'steampunk))
   (define scheme
-    (cond [(equal? v "dark") 'dark]
+    (cond [steampunk? 'dark]      ; one dramatic dark-leather look, not a light/dark pair
+          [(equal? v "dark") 'dark]
           [(equal? v "light") 'light]
           [(host-flag 'dark-mode?) 'dark]
           [else 'light]))
@@ -91,7 +123,26 @@
             (host-flag 'high-contrast?))
         'high
         'normal))
-  (tokens (if classic? 'classic 'modern) scheme contrast (system-type) #:tier (compute-tier)))
+  (tokens variant scheme contrast (system-type) #:tier (compute-tier)))
+
+;; Repaint trigger reused by `set-current-skia-theme!`: surface.rkt installs the real
+;; hook (repaint every live surface), the same action the OS-appearance watcher thread
+;; already takes when `poll-theme!` detects a change. Defaults to a no-op so theme.rkt
+;; stays loadable stand-alone (e.g. from tests) before any surface exists.
+(define repaint-hook (box void))
+(define (set-theme-repaint-hook! thunk) (set-box! repaint-hook thunk))
+(define (repaint-all-for-theme!) ((unbox repaint-hook)))
+
+;; Set (or clear, with #f) the live theme-variant override and repaint every open
+;; window if the effective token set actually changed. `variant` should be one of
+;; `token-variants` (tokens.rkt); an unrecognised symbol is accepted here too (tokens.rkt
+;; is the module that validates/handles it) so this module never needs updating when a
+;; new theme variant is added.
+(define (set-current-skia-theme! variant)
+  (set-box! variant-override variant)
+  (when (refresh-theme!) (repaint-all-for-theme!))
+  (void))
+(define (current-skia-theme) (tokset-variant ts))
 
 (define (->color v)
   (make-object color% (inexact->exact (round (vector-ref v 0))) (inexact->exact (round (vector-ref v 1)))
@@ -127,6 +178,11 @@
 (define (widget-tier) (tokset-tier ts))
 (define (refined-tier?) (eq? (widget-tier) 'refined))
 (define (redesigned-tier?) (eq? (widget-tier) 'redesigned))
+(define (steampunk-theme?) (eq? (tokset-variant ts) 'steampunk))
+;; the three opt-in decorative themes (tokens.rkt): each draws control surfaces and focus
+;; differently, not just with different colours -- see draw-ctrl-surface below.
+(define (medieval-theme?) (eq? (tokset-variant ts) 'medieval))
+(define (space-theme?) (eq? (tokset-variant ts) 'space))
 
 ;; motion durations in ms, 0 with Reduce Motion (or PLT_SKIA_ANIMATIONS=0)
 (define (motion-ms key)
@@ -143,24 +199,49 @@
     (m (send c1 blue) (send c2 blue))
     (+ (* (send c1 alpha) (- 1 t)) (* (send c2 alpha) t))))
 
+;; the same colour at a different alpha (used to stack the "space" theme's glow outlines)
+(define (with-alpha c a)
+  (make-object color% (send c red) (send c green) (send c blue) a))
+
 ;; ------------------------------------------------------------ fonts
 
+;; steampunk wants a serif/slab label face for its ornate look; medieval a serif
+;; ("castle/tavern"); space a monospace ("technical HUD"). No such font is bundled with
+;; racket-gui -- racket-skia/fonts only bundles Inter (Regular/Medium/SemiBold/Bold), a
+;; sans face -- so rather than assert a specific installed family, each decorative theme
+;; asks racket/draw for a generic family ('roman / 'modern) and names a common system
+;; face for it (Georgia / Menlo on macOS); draw's font-matching then falls back to
+;; whatever serif/monospace the OS provides if that exact face isn't present.
+;; PLT_SKIA_CONTROL_FONT still overrides the face for every theme.
+;; These are module-level constants (computed once at load, from `ts` as it is when this
+;; module is first instantiated), so a live theme switch (set-current-skia-theme!) changes
+;; colours and geometry immediately but not the face/size here -- unchanged from how each
+;; theme was built and verified; no existing theme varies its font at runtime either.
 (define control-font-face
   (or (getenv "PLT_SKIA_CONTROL_FONT")
-      (case (system-type)
-        [(macosx) ".AppleSystemUIFont"]
-        [(windows) "Segoe UI"]
-        [else "Sans"])))
-(define control-font-size 13)
+      (cond
+        [(steampunk-theme?) #f]
+        [(medieval-theme?) "Georgia"]
+        [(space-theme?) "Menlo"]
+        [else (case (system-type)
+                [(macosx) ".AppleSystemUIFont"]
+                [(windows) "Segoe UI"]
+                [else "Sans"])])))
+(define control-font-family
+  (cond [(steampunk-theme?) 'roman]
+        [(medieval-theme?) 'roman]
+        [(space-theme?) 'modern]
+        [else 'system]))
+(define control-font-size (if (medieval-theme?) 14 13))
 
 (define control-font
-  (make-font #:size control-font-size #:face control-font-face #:family 'system
+  (make-font #:size control-font-size #:face control-font-face #:family control-font-family
              #:size-in-pixels? #t))
 (define control-font-bold
-  (make-font #:size control-font-size #:face control-font-face #:family 'system
+  (make-font #:size control-font-size #:face control-font-face #:family control-font-family
              #:weight 'semibold #:size-in-pixels? #t))
 (define small-control-font
-  (make-font #:size (- control-font-size 2) #:face control-font-face #:family 'system
+  (make-font #:size (- control-font-size 2) #:face control-font-face #:family control-font-family
              #:size-in-pixels? #t))
 
 (define measure-dc (make-object bitmap-dc% (make-bitmap 1 1)))
@@ -316,19 +397,103 @@
       (send dc set-brush (make-brush #:color (make-object color% 0 0 0 (min 1.0 a))))
       (send dc draw-rounded-rectangle (- x k) (+ (- y k) dy) (+ w (* 2 k)) (+ h (* 2 k)) (+ r k)))))
 
-;; The surface of a control: fill, hairline border, and (modern look) a darker bottom edge
-;; and a 1 px inner highlight at the top, which give the control depth without a shadow.
+;; a small filled disc: the "rivet" steampunk plates are stamped with at each corner
+(define (draw-rivet dc cx cy rr color)
+  (send dc set-pen transparent-pen)
+  (send dc set-brush (make-brush #:color color))
+  (send dc draw-ellipse (- cx rr) (- cy rr) (* 2 rr) (* 2 rr)))
+
+;; The surface of a control: fill, hairline border, then a finish chosen by the token set's
+;; 'surface decor (tokens.rkt) from `surface-painters` below. The modern look's finish is a
+;; darker bottom edge and a 1 px inner highlight at the top, which give the control depth
+;; without a shadow; the decorative themes draw an obviously different geometry (steampunk's
+;; riveted plate, medieval's carved groove, space's glowing halo), not just other colours.
 ;; `edge` is a colour or #f (defaults to the ctrl-edge token).
 (define (draw-ctrl-surface dc x y w h r fill border
                            #:edge [edge (T 'ctrl-edge)] #:highlight? [hl? #t])
   (fill-rrect dc x y w h r fill)
-  (when border (stroke-rrect dc x y w h r border))
-  (unless (classic-theme?)
-    (when (and edge (positive? (M 'edge?)) (> h 8))
-      (call-with-clip dc x (+ y (- h 1.0)) w 1.0
-                      (lambda () (stroke-rrect dc x y w h r edge))))
-    (when (and hl? (> h 8) (> w (* 2 r)) (positive? (M 'edge?)))
-      (draw-line dc (+ x r) (+ y 1.5) (- (+ x w) r) (+ y 1.5) (T 'highlight) 1.0))))
+  ;; Border width honours the theme's own 'stroke metric (modern/classic/high-contrast
+  ;; are all 1.0; medieval's 3.0 and steampunk's 2.0 thicken the outer border).
+  (when border (stroke-rrect dc x y w h r border (M 'stroke)))
+  ((hash-ref surface-painters (decor-token ts 'surface) paint-edge-surface)
+   dc x y w h r border edge hl?))
+
+;; What a surface style adds after the fill and the outer border: (dc x y w h r border edge
+;; hl?) -> void. Registered in `surface-painters` under the symbol a token set names in its
+;; 'surface decor; an unregistered name falls back to the modern 'edge finish.
+
+;; modern / high contrast: the bottom edge and top highlight (both off when the token set's
+;; 'edge? metric is 0, as in high contrast)
+(define (paint-edge-surface dc x y w h r border edge hl?)
+  (when (and edge (positive? (M 'edge?)) (> h 8))
+    (call-with-clip dc x (+ y (- h 1.0)) w 1.0
+                    (lambda () (stroke-rrect dc x y w h r edge))))
+  (when (and hl? (> h 8) (> w (* 2 r)) (positive? (M 'edge?)))
+    (draw-line dc (+ x r) (+ y 1.5) (- (+ x w) r) (+ y 1.5) (T 'highlight) 1.0)))
+
+;; classic: the plain fill and hairline, nothing more
+(define (paint-flat-surface dc x y w h r border edge hl?) (void))
+
+;; steampunk: an inner bevel line, then a rivet dot inset from each corner -- a
+;; riveted-metal-plate read
+(define (paint-plated-surface dc x y w h r border edge hl?)
+  (when (and (>= w 40) (>= h 20))
+    (define bevel (or edge (T 'ctrl-edge)))
+    (when bevel (stroke-rrect dc (+ x 3) (+ y 3) (- w 6) (- h 6) (max 0 (- r 2)) bevel 1.0))
+    (define rr (M 'rivet))
+    (define inset (+ rr 4))
+    (define rc (T 'ctrl-border-strong))
+    (draw-rivet dc (+ x inset) (+ y inset) rr rc)
+    (draw-rivet dc (- (+ x w) inset) (+ y inset) rr rc)
+    (draw-rivet dc (+ x inset) (- (+ y h) inset) rr rc)
+    (draw-rivet dc (- (+ x w) inset) (- (+ y h) inset) rr rc)))
+
+;; medieval: a carved groove -- an inset bevel line makes the thick outer border (M 'stroke,
+;; drawn by draw-ctrl-surface) read as a double-line carved edge rather than a single fat rule
+(define (paint-grooved-surface dc x y w h r border edge hl?)
+  (define b (or border edge))
+  (when (and b (> w 14) (> h 14))
+    (define inset (max 4 (M 'stroke)))
+    (stroke-rrect dc (+ x inset) (+ y inset) (- w (* 2 inset)) (- h (* 2 inset))
+                  (max 0 (- r 2)) b 1.0)))
+
+;; space: a thin glowing outline in place of a drop shadow -- a few translucent strokes,
+;; fading outward, stacked around the (already sharp-cornered) control
+(define (paint-halo-surface dc x y w h r border edge hl?)
+  (define g (or edge (T 'ctrl-border)))
+  (when (and g (> w 4) (> h 4))
+    (for ([k (in-list '(1 2 3))])
+      (stroke-rrect dc (- x k) (- y k) (+ w (* 2 k)) (+ h (* 2 k)) (+ r k)
+                    (with-alpha g (max 0.12 (- 0.55 (* k 0.15)))) 1.0))))
+
+(define surface-painters
+  (hasheq 'edge paint-edge-surface
+          'flat paint-flat-surface
+          'plated paint-plated-surface
+          'grooved paint-grooved-surface
+          'halo paint-halo-surface))
+
+;; A glowing halo around a rounded rectangle, built the same way as draw-shadow but in
+;; `color` instead of the shadow token -- steampunk's stand-in for a flat accent fill on
+;; checked/selected controls (a checked checkbox, a selected radio dot, the default
+;; button): a soft coloured bloom instead of the modern theme's flat blue fill.
+(define (draw-glow dc x y w h r color [spread 5] [strength 0.55])
+  (when (and (> spread 0) (> w 0) (> h 0))
+    (define cr (send color red)) (define cg (send color green)) (define cb (send color blue))
+    (define n (max 1 (inexact->exact (round spread))))
+    (send dc set-pen transparent-pen)
+    (for ([k (in-range n 0 -1)])
+      (define (tt d) (let ([u (- 1.0 (/ d n))]) (* u u)))
+      (define a (* strength 0.6 (- (tt (sub1 k)) (tt k))))
+      (send dc set-brush (make-brush #:color (make-object color% cr cg cb (min 1.0 a))))
+      (send dc draw-rounded-rectangle (- x k) (- y k) (+ w (* 2 k)) (+ h (* 2 k)) (+ r k)))))
+
+;; The accent glow of the token set's 'accent-glow decor: draw-glow in the accent colour behind
+;; a checked/selected/default control, or nothing for the themes that have no glow. Callers
+;; draw it before the control's own surface and need no per-theme check.
+(define (draw-accent-glow dc x y w h r)
+  (define g (decor-token ts 'accent-glow))
+  (when g (draw-glow dc x y w h r (T 'accent) (car g) (cdr g))))
 
 ;; a type-scale role ('caption 'body 'body-strong 'subtitle 'title 'display) as a font
 (define type-fonts (make-hasheq))
@@ -336,7 +501,7 @@
   (hash-ref! type-fonts role
              (lambda ()
                (define spec (hash-ref type-scale role (hash-ref type-scale 'body)))
-               (make-font #:size (car spec) #:face control-font-face #:family 'system
+               (make-font #:size (car spec) #:face control-font-face #:family control-font-family
                           #:weight (caddr spec) #:size-in-pixels? #t))))
 
 (define (draw-check-mark dc x y s color)

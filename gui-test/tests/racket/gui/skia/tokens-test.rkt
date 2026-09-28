@@ -6,7 +6,7 @@
          rackunit)
 
 (define (all-sets)
-  (for*/list ([variant '(modern classic)] [scheme '(light dark)] [contrast '(normal high)]
+  (for*/list ([variant '(modern classic steampunk medieval space)] [scheme '(light dark)] [contrast '(normal high)]
               [os '(macosx unix)])
     (tokens variant scheme contrast os)))
 
@@ -22,8 +22,10 @@
     (check-true (hash-has-key? (tokset-metrics ts) k) (format "~a has metric ~a" label k)))
   (for ([(k v) (in-hash (tokset-colors ts))])
     (check-true (and (vector? v) (= 4 (vector-length v))) (format "~a colour ~a" label k)))
-  ;; contrast (the classic palette is the historical one: only the modern sets are held to it)
-  (unless (eq? (tokset-variant ts) 'classic)
+  ;; contrast (the classic palette is the historical one, and steampunk/medieval/space are
+  ;; deliberately loud, opt-in decorative demo themes, not safe defaults: only the modern
+  ;; sets are held to it)
+  (unless (memq (tokset-variant ts) '(classic steampunk medieval space))
     (for ([p (in-list color-pairs-to-check)])
       (define-values (fg bg min-ratio) (values (car p) (cadr p) (caddr p)))
       (define ratio (contrast-ratio (color-token ts fg) (color-token ts bg)))
@@ -49,7 +51,7 @@
 ;; whole axis rests on: it's checked directly (not just by a gallery screenshot diff) so a
 ;; future change to the overlay logic that accidentally touches 'compatible fails here first.
 (check-equal? widget-tiers '(compatible refined redesigned))
-(for* ([variant '(modern classic)] [scheme '(light dark)] [contrast '(normal high)] [os '(macosx unix)])
+(for* ([variant '(modern classic steampunk medieval space)] [scheme '(light dark)] [contrast '(normal high)] [os '(macosx unix)])
   (define plain (tokens variant scheme contrast os))
   (define compat (tokens variant scheme contrast os #:tier 'compatible))
   (define label (list variant scheme contrast os))
@@ -57,7 +59,22 @@
                 (format "~a: compatible tier changes metrics" label))
   (check-equal? (tokset-colors compat) (tokset-colors plain)
                 (format "~a: compatible tier changes colours" label))
+  (check-equal? (tokset-decor compat) (tokset-decor plain))
   (check-eq? (tokset-tier compat) 'compatible))
+
+;; the tier composes with every theme through the metric tokens only: every variant x tier
+;; keeps the same metric keys, the same colours and the same decor as at 'compatible (no
+;; per-theme branches -- a tier never changes a theme's look, only its geometry).
+(for* ([variant '(modern classic steampunk medieval space)] [tier '(refined redesigned)])
+  (define base (tokens variant 'light 'normal 'macosx))
+  (define t (tokens variant 'light 'normal 'macosx #:tier tier))
+  (define label (list variant tier))
+  (check-equal? (sort (hash-keys (tokset-metrics t)) symbol<?)
+                (sort (hash-keys (tokset-metrics base)) symbol<?) (format "~a: metric keys" label))
+  (check-equal? (tokset-colors t) (tokset-colors base) (format "~a: colours" label))
+  (check-equal? (tokset-decor t) (tokset-decor base) (format "~a: decor" label))
+  (check-eq? (tokset-variant t) variant)
+  (check-true (> (metric-token t 'ctrl-height) (metric-token base 'ctrl-height)) (format "~a: taller" label)))
 
 ;; refined: same kind of shapes, just roomier -- every geometry key at or above compatible's,
 ;; and strictly greater for the controls the tier promises to loosen; never touches colour,

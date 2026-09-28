@@ -34,6 +34,15 @@
 (define live-surfaces (make-weak-hasheq))
 (define theme-watcher #f)
 (define watcher-custodian (current-custodian))
+
+;; The same repaint action the watcher below performs, wired into theme.rkt so that a
+;; live theme switch (e.g. `set-current-skia-theme!`, called from the racket-studio-tools
+;; "Studio > Theme" menu) repaints every window immediately instead of waiting up to 1.5s
+;; for the poll -- and so it also works on the headless host, where the watcher never runs.
+(set-theme-repaint-hook!
+ (lambda ()
+   (for ([s (in-list (hash-keys live-surfaces))])
+     (send s invalidate))))
 (define (start-theme-watcher!)
   (unless (or (eq? host-kind 'headless)
               (and theme-watcher (not (thread-dead? theme-watcher))))

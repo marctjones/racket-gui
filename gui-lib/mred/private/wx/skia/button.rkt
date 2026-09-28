@@ -96,6 +96,8 @@
     ;; redesigned tier: a default (accent) button is pill-shaped (radius = half its height)
     (define r (if (and accent? (eq? (M 'button-shape) 'pill)) (/ h 2) (M 'radius-ctrl)))
     (define raised? (and en (not down)))
+    (when (and accent? en)
+      (draw-accent-glow dc 0 0 w h r))
     (cond
       [accent? (draw-ctrl-surface dc 0 0 w h r fill #f
                                   #:edge (and raised? (T 'accent-edge)) #:highlight? raised?)]
