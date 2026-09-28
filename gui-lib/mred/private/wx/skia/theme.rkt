@@ -13,6 +13,9 @@
 ;;   PLT_SKIA_THEME=steampunk  a deliberately loud brass/copper/leather demo theme: riveted
 ;;                              control plates and a glowing-copper accent, proving the
 ;;                              token architecture stretches past palette tweaks
+;;   PLT_SKIA_THEME=medieval    OPT-IN decorative theme: stone/wood/parchment, carved borders
+;;   PLT_SKIA_THEME=space       OPT-IN decorative theme: sci-fi HUD, glowing thin borders
+;;                              (steampunk/medieval/space are not safe defaults -- see tokens.rkt)
 (require racket/class
          racket/draw
          "tokens.rkt"
@@ -80,6 +83,8 @@
   ;; launching with that PLT_SKIA_THEME value set.
   (define env-variant (cond [(equal? v "classic") 'classic]
                              [(equal? v "steampunk") 'steampunk]
+                             [(equal? v "medieval") 'medieval]   ; opt-in decorative (tokens.rkt)
+                             [(equal? v "space") 'space]         ; opt-in decorative (tokens.rkt)
                              [else 'modern]))
   (define variant (or (unbox variant-override) env-variant))
   (define classic? (eq? variant 'classic))
@@ -149,6 +154,10 @@
 (define (dark-theme?) (eq? (tokset-scheme ts) 'dark))
 (define (classic-theme?) (eq? (tokset-variant ts) 'classic))
 (define (steampunk-theme?) (eq? (tokset-variant ts) 'steampunk))
+;; the three opt-in decorative themes (tokens.rkt): each draws control surfaces and focus
+;; differently, not just with different colours -- see draw-ctrl-surface below.
+(define (medieval-theme?) (eq? (tokset-variant ts) 'medieval))
+(define (space-theme?) (eq? (tokset-variant ts) 'space))
 
 ;; motion durations in ms, 0 with Reduce Motion (or PLT_SKIA_ANIMATIONS=0)
 (define (motion-ms key)
@@ -165,25 +174,40 @@
     (m (send c1 blue) (send c2 blue))
     (+ (* (send c1 alpha) (- 1 t)) (* (send c2 alpha) t))))
 
+;; the same colour at a different alpha (used to stack the "space" theme's glow outlines)
+(define (with-alpha c a)
+  (make-object color% (send c red) (send c green) (send c blue) a))
+
 ;; ------------------------------------------------------------ fonts
 
-;; steampunk wants a serif/slab label face for its ornate look. racket-skia/fonts only
-;; bundles Inter (Regular/Medium/SemiBold/Bold) -- a sans face, so there is no bundled
-;; serif to name here. Rather than assert a specific installed family, steampunk asks
-;; racket/draw for the 'roman family and leaves the face unset: draw's font-matching then
-;; falls back to whatever serif the OS provides (e.g. a Times/Georgia-class face on macOS
-;; and Windows, a default serif elsewhere). PLT_SKIA_CONTROL_FONT still overrides it.
-(define steampunk-face? (equal? (let ([s (getenv "PLT_SKIA_THEME")]) (and s (string-downcase s)))
-                                "steampunk"))
+;; steampunk wants a serif/slab label face for its ornate look; medieval a serif
+;; ("castle/tavern"); space a monospace ("technical HUD"). No such font is bundled with
+;; racket-gui -- racket-skia/fonts only bundles Inter (Regular/Medium/SemiBold/Bold), a
+;; sans face -- so rather than assert a specific installed family, each decorative theme
+;; asks racket/draw for a generic family ('roman / 'modern) and names a common system
+;; face for it (Georgia / Menlo on macOS); draw's font-matching then falls back to
+;; whatever serif/monospace the OS provides if that exact face isn't present.
+;; PLT_SKIA_CONTROL_FONT still overrides the face for every theme.
+;; These are module-level constants (computed once at load, from `ts` as it is when this
+;; module is first instantiated), so a live theme switch (set-current-skia-theme!) changes
+;; colours and geometry immediately but not the face/size here -- unchanged from how each
+;; theme was built and verified; no existing theme varies its font at runtime either.
 (define control-font-face
   (or (getenv "PLT_SKIA_CONTROL_FONT")
-      (and (not steampunk-face?)
-           (case (system-type)
-             [(macosx) ".AppleSystemUIFont"]
-             [(windows) "Segoe UI"]
-             [else "Sans"]))))
-(define control-font-family (if steampunk-face? 'roman 'system))
-(define control-font-size 13)
+      (cond
+        [(steampunk-theme?) #f]
+        [(medieval-theme?) "Georgia"]
+        [(space-theme?) "Menlo"]
+        [else (case (system-type)
+                [(macosx) ".AppleSystemUIFont"]
+                [(windows) "Segoe UI"]
+                [else "Sans"])])))
+(define control-font-family
+  (cond [(steampunk-theme?) 'roman]
+        [(medieval-theme?) 'roman]
+        [(space-theme?) 'modern]
+        [else 'system]))
+(define control-font-size (if (medieval-theme?) 14 13))
 
 (define control-font
   (make-font #:size control-font-size #:face control-font-face #:family control-font-family
@@ -362,7 +386,12 @@
 (define (draw-ctrl-surface dc x y w h r fill border
                            #:edge [edge (T 'ctrl-edge)] #:highlight? [hl? #t])
   (fill-rrect dc x y w h r fill)
-  (when border (stroke-rrect dc x y w h r border))
+  ;; Border width now honours the theme's own 'stroke metric (modern/classic/high-contrast
+  ;; are all 1.0, same as the previous hard-coded default, so this is a no-op for them;
+  ;; medieval's 3.0 and steampunk's 2.0 now actually thicken the outer border they already
+  ;; declared -- steampunk's border was 1px on its own branch, so this merge makes it 2px,
+  ;; consistent with steampunk's own "heavier strokes throughout" design intent).
+  (when border (stroke-rrect dc x y w h r border (M 'stroke)))
   (cond
     [(steampunk-theme?)
      (when (and (>= w 40) (>= h 20))
@@ -377,6 +406,22 @@
        (draw-rivet dc (+ x inset) (- (+ y h) inset) rr rc)
        (draw-rivet dc (- (+ x w) inset) (- (+ y h) inset) rr rc))]
     [(classic-theme?) (void)]
+    [(medieval-theme?)
+     ;; a carved groove: an inset bevel line makes the thick outer border (M 'stroke, drawn
+     ;; above) read as a double-line carved edge rather than a single fat rule.
+     (define b (or border edge))
+     (when (and b (> w 14) (> h 14))
+       (define inset (max 4 (M 'stroke)))
+       (stroke-rrect dc (+ x inset) (+ y inset) (- w (* 2 inset)) (- h (* 2 inset))
+                     (max 0 (- r 2)) b 1.0))]
+    [(space-theme?)
+     ;; a thin glowing outline in place of a drop shadow: a few translucent strokes, fading
+     ;; outward, stacked around the (already sharp-cornered) control.
+     (define g (or edge (T 'ctrl-border)))
+     (when (and g (> w 4) (> h 4))
+       (for ([k (in-list '(1 2 3))])
+         (stroke-rrect dc (- x k) (- y k) (+ w (* 2 k)) (+ h (* 2 k)) (+ r k)
+                       (with-alpha g (max 0.12 (- 0.55 (* k 0.15)))) 1.0)))]
     [else
      (when (and edge (positive? (M 'edge?)) (> h 8))
        (call-with-clip dc x (+ y (- h 1.0)) w 1.0
