@@ -49,7 +49,7 @@
         (SetWindowTextW hwnd label)
         (let ([x (or x 0)]
               [y (or y 0)])
-          (MoveWindow hwnd x y w h #t))
+          (MoveWindow hwnd (->screen x) (->screen y) (->screen w) (->screen h) #t))
         hwnd))
 
     (define/override (is-dialog?) #t)
