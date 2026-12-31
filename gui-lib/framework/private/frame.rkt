@@ -12,6 +12,7 @@
          "gen-standard-menus.rkt"
          "interfaces.rkt"
          "srcloc-panel.rkt"
+         "closest-monitor.rkt"
          framework/private/focus-table
          mrlib/close-icon
          mred/mred-sig)
@@ -321,34 +322,13 @@
       (restart-montior-information-timer)
       (inner (void) display-changed))
     
-    ;; if all of the offsets have some negative direction, then
-    ;; just keep the thing relative to the original montior; otherwise
-    ;; make it relative to whatever origin it is closest to.
     (define/private (find-closest x y)
-      (define closest 0)
-      (define-values (delta-x delta-y dist) (find-distance x y 0))
-      
-      (for ([m (in-range 1 (get-display-count))])
-        (define-values (new-delta-x new-delta-y new-dist) 
-          (find-distance x y m))
-        (when (and new-delta-x
-                   new-delta-y
-                   (new-delta-x . >= . 0)
-                   (new-delta-y . >= . 0))
-          (when (< new-dist dist)
-            (set! closest m)
-            (set!-values (delta-x delta-y dist) (values new-delta-x new-delta-y new-dist)))))
-      
-      (values closest delta-x delta-y))
-    
-    (define/private (find-distance x y mon)
-      (define-values (delta-x delta-y)
-        (let-values ([(l t) (get-display-left-top-inset #:monitor mon)])
-          (values (+ x l) (+ y t))))
-      (values delta-x
-              delta-y
-              (sqrt (+ (* delta-x delta-x)
-                       (* delta-y delta-y)))))
+      (find-closest-monitor
+       x y
+       (for/list ([m (in-range (get-display-count))])
+         (define-values (l t) (get-display-left-top-inset #:monitor m))
+         (define-values (w h) (get-display-size #:monitor m))
+         (and l t w h (list l t w h)))))
     
     (inherit maximize)
     (define/private (get-sizes/maximzed)
@@ -733,7 +713,7 @@
         (if (and (eq? c-eventspace (get-eventspace))
                  (eq? (current-thread) (eventspace-handler-thread c-eventspace)))
             (t)
-            (parameterize ([current-eventspace c-eventspace])
+            (parameterize ([current-eventspace (get-eventspace)])
               ;; need high priority callbacks to ensure ordering wrt other callbacks
               (queue-callback t #t)))))
     
@@ -922,7 +902,8 @@
     (define pref-save-callback-registration #f)
     (inherit get-eventspace)
     (define/private (register-pref-save-callback)
-      (when pref-save-canvas
+      (when (and pref-save-canvas
+                 (not pref-save-callback-registration))
         (set! pref-save-callback-registration
               (preferences:register-save-callback
                (λ (start?)
@@ -935,10 +916,12 @@
                        (send pref-save-canvas set-on? start?)))]))))))
     (define/private (unregister-pref-save-callback)
       (when pref-save-callback-registration
-        (preferences:unregister-save-callback pref-save-callback-registration)))
+        (preferences:unregister-save-callback pref-save-callback-registration)
+        (set! pref-save-callback-registration #f)))
     (register-pref-save-callback)
     
     (unless (preferences:get 'framework:show-status-line)
+      (unregister-pref-save-callback)
       (send super-root change-children
             (λ (l)
               (list rest-panel))))

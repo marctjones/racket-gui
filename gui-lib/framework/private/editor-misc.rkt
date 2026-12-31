@@ -855,7 +855,7 @@
           (case text-alignment
             [(center) (- (/ cw 2) (/ tw 2))]
             [(left) 2]
-            [(right) (- cw 2)]))
+            [(right) (- cw tw 2)]))
         (send dc draw-text msg x y)
         (+ y th))
       (send dc set-text-foreground text-foreground))
