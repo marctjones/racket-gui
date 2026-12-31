@@ -1044,6 +1044,8 @@
     (unless (or s-user-locked?
                 (not (zero? write-locked))
                 (not (snip->loc snip))
+                ;; no neighbor, so already at the front or back:
+                (not (or before after))
                 (and before (object=? snip before))
                 (and after (object=? snip after))
                 (and before (not (snip->loc before)))
