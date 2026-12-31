@@ -539,11 +539,11 @@
                          [exact-nonnegative-integer? tm]
                          [exact-nonnegative-integer? rm]
                          [exact-nonnegative-integer? bm])
-    (set! left-margin lm)
-    (set! top-margin tm)
-    (set! right-margin rm)
-    (set! bottom-margin bm)
-    (request-refresh))
+    (set! left-inset lm)
+    (set! top-inset tm)
+    (set! right-inset rm)
+    (set! bottom-inset bm)
+    (resize-me))
 
   (def/public (get-inset [box? lm] [box? tm] [box? rm] [box? bm])
     (set-box! lm left-inset)
