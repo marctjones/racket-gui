@@ -195,7 +195,7 @@
       (refresh))
     (define/public (delete n)
       (unless (< n (number-of-items))
-        (raise-argument-error 'delete `(integer-in 0 ,(number-of-items)) n))
+        (raise-argument-error 'delete `(integer-in 0 ,(sub1 (number-of-items))) n))
       (delete-item n)
       (refresh))
       
@@ -574,7 +574,7 @@
            (set-clicked-in #f #f #f #f)
            (set-mouse-over mouse-over-tab mouse-over-close? mouse-over-thumb mouse-over-new-button?)]
           [button-up?-left
-           (when mouse-over-new-button?
+           (when (and mouse-over-new-button? clicked-new-button)
              (set! the-callback
                    (λ ()
                      (on-new-request))))
@@ -632,7 +632,10 @@
         [(and need-scrollbars? (not scroll-offset))
          (set-scroll-offset 0)]
         [(and (not need-scrollbars?) scroll-offset)
-         (set-scroll-offset #f)]))
+         (set-scroll-offset #f)]
+        [scroll-offset
+         ;; stay within the limits, which may have changed
+         (set-scroll-offset scroll-offset)]))
 
     (define thumb-timer-start-seconds #f)
     (define thumb-timer
