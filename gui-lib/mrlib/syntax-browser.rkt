@@ -520,10 +520,30 @@ needed to really make this work:
       [(pair? obj) 
        `(pair ,(cons (marshall-object (car obj))
                      (marshall-object (cdr obj))))]
+      [(vector? obj)
+       `(vector ,@(map marshall-object (vector->list obj)))]
+      [(box? obj)
+       `(box ,(marshall-object (unbox obj)))]
+      [(hash? obj)
+       `(hash ,(cond
+                 [(hash-equal? obj) 'equal]
+                 [(hash-equal-always? obj) 'equal-always]
+                 [(hash-eqv? obj) 'eqv]
+                 [else 'eq])
+              ,@(for/list ([(k v) (in-hash obj)])
+                  (cons (marshall-object k) (marshall-object v))))]
+      [(prefab-struct-key obj)
+       =>
+       (λ (key)
+         `(prefab ,key ,@(map marshall-object (cdr (vector->list (struct->vector obj))))))]
       [(or (symbol? obj)
            (char? obj)
            (number? obj)
            (string? obj)
+           (bytes? obj)
+           (keyword? obj)
+           (regexp? obj)
+           (byte-regexp? obj)
            (boolean? obj)
            (null? obj))
        `(other ,obj)]
@@ -575,6 +595,33 @@ needed to really make this work:
                              (unmarshall-object (cdr raw-obj)))
                        (unknown)))
                  (unknown))]
+            [(vector)
+             (if (list? obj)
+                 (list->vector (map unmarshall-object (cdr obj)))
+                 (unknown))]
+            [(box)
+             (if (pair? (cdr obj))
+                 (box (unmarshall-object (cadr obj)))
+                 (unknown))]
+            [(hash)
+             (match obj
+               [`(hash ,kind (,ks . ,vs) ...)
+                (define elements
+                  (for/list ([k (in-list ks)]
+                             [v (in-list vs)])
+                    (cons (unmarshall-object k) (unmarshall-object v))))
+                (case kind
+                  [(equal) (make-immutable-hash elements)]
+                  [(equal-always) (make-immutable-hashalw elements)]
+                  [(eqv) (make-immutable-hasheqv elements)]
+                  [(eq) (make-immutable-hasheq elements)]
+                  [else (unknown)])]
+               [else (unknown)])]
+            [(prefab)
+             (match obj
+               [`(prefab ,(? prefab-key? key) ,fields ...)
+                (apply make-prefab-struct key (map unmarshall-object fields))]
+               [else (unknown)])]
             [(other) 
              (if (pair? (cdr obj))
                  (cadr obj)
