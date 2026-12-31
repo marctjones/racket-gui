@@ -519,8 +519,9 @@
                             [y y]
                             [shift-down (bit? modifiers GDK_SHIFT_MASK)]
                             [control-down (bit? modifiers GDK_CONTROL_MASK)]
-                            [meta-down (bit? modifiers GDK_META_MASK)]
-                            [alt-down (bit? modifiers GDK_MOD1_MASK)]
+                            ;; as for key events: the Alt key is reported as Meta
+                            [meta-down (bit? modifiers GDK_MOD1_MASK)]
+                            [alt-down (bit? modifiers GDK_META_MASK)]
                             [mod3-down (bit? modifiers GDK_MOD3_MASK)]
                             [mod4-down (bit? modifiers GDK_MOD4_MASK)]
                             [mod5-down (bit? modifiers GDK_MOD5_MASK)]
