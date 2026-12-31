@@ -725,20 +725,20 @@
     (unless (or s-user-locked?
                 (not (zero? write-locked)))
       (let ([del (make-object delete-snip-record% sequence-streak?)])
-        (when (positive? sequence)
-          (set! sequence-streak? #t))
-
         (begin-edit-sequence)
 
-        (let loop ([s snips])
-          (when s
-            (let ([next (snip->next s)])
-              (when (del? s)
-                (-delete s del))
-              (loop next))))
-        
-        (when (zero? s-noundomode)
-          (add-undo-rec del))
+        (when (let loop ([s snips] [deleted? #f])
+                (if s
+                    (let ([next (snip->next s)])
+                      (loop next
+                            (or (and (del? s)
+                                     (-delete s del))
+                                deleted?)))
+                    deleted?))
+          (when (sequence . > . 1)
+            (set! sequence-streak? #t))
+          (when (zero? s-noundomode)
+            (add-undo-rec del)))
 
         (end-edit-sequence))))
 
@@ -754,11 +754,12 @@
       (unless (or s-user-locked?
                   (not (zero? write-locked)))
         (let ([del (make-object delete-snip-record% sequence-streak?)])
-          (when (positive? sequence)
-            (set! sequence-streak? #t))
-          (-delete s del)
-          (when (zero? s-noundomode)
-            (add-undo-rec del))))]
+          (when (and (snip->loc s)
+                     (-delete s del))
+            (when (positive? sequence)
+              (set! sequence-streak? #t))
+            (when (zero? s-noundomode)
+              (add-undo-rec del)))))]
      (method-name 'pasteboard% 'insert)))
 
   (def/public (erase)
@@ -920,7 +921,9 @@
      (method-name 'pasteboard% 'move)))
 
   (def/public (resize [snip% snip] [real? w] [real? h])
-    (if (not s-admin)
+    (if (or (not s-admin)
+            s-user-locked?
+            (not (zero? write-locked)))
         #f
         (let ([loc (snip->loc snip)])
           (if (not loc)
