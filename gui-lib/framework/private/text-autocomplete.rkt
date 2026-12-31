@@ -469,16 +469,21 @@ designates the character that triggers autocompletion
                 coord-map)
                (set! vec v))]))
       
-        (define-values (editor-width editor-height)
-          (let* ([wb (box 0)]
+        ;; the visible part of the editor, in editor coordinates
+        (define-values (view-left view-top view-right view-bottom)
+          (let* ([xb (box 0)]
+                 [yb (box 0)]
+                 [wb (box 0)]
                  [hb (box 0)]
                  [admin (send editor get-admin)])
             (if admin
                 (begin
-                  (send admin get-view #f #f wb hb)
-                  (values (unbox wb)
-                          (unbox hb)))
-                (values 10 10))))
+                  (send admin get-view xb yb wb hb)
+                  (values (unbox xb)
+                          (unbox yb)
+                          (+ (unbox xb) (unbox wb))
+                          (+ (unbox yb) (unbox hb))))
+                (values 0 0 10 10))))
       
         (let* ([num-completions (send completions get-length)]
                [shown-completions (send completions get-visible-completions)])
@@ -519,15 +524,15 @@ designates the character that triggers autocompletion
                                 (add1 n))))]))])))
         
           (let ([final-x (cond
-                           [(< (+ line-x w) editor-width)
+                           [(< (+ line-x w) view-right)
                             line-x]
-                           [(> editor-width w)
-                            (- editor-width w)]
+                           [(> (- view-right w) view-left)
+                            (- view-right w)]
                            [else line-x])]
                 [final-y (cond
-                           [(< (+ line-y-below 2 h) editor-height)
+                           [(< (+ line-y-below 2 h) view-bottom)
                             (+ line-y-below 2)]
-                           [(> (- line-y-above h) 0)
+                           [(> (- line-y-above h) view-top)
                             (- line-y-above h)]
                            [else
                             (+ line-y-below 2)])])
