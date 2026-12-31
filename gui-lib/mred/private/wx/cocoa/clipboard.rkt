@@ -5,6 +5,8 @@
          "utils.rkt"
          "types.rkt"
          "image.rkt"
+         "../common/queue.rkt"
+         "../common/local.rkt"
          racket/draw/unsafe/bstr
           "../../syntax.rkt"
           "../../lock.rkt")
@@ -48,8 +50,14 @@
            (if (= c counter)
                client
                (begin
+                 (replaced client)
                  (set! client #f)
                  #f)))))
+
+  (define/private (replaced c)
+    (queue-event (send c get-client-eventspace)
+                 (lambda ()
+                   (send c on-replaced))))
 
   (define/public (set-client c types)
     (define bstrs
@@ -64,6 +72,8 @@
         (set! counter (tell #:type _NSInteger pb 
                             declareTypes: a 
                             owner: #f))
+        (when (and client (not (eq? client c)))
+          (replaced client))
         (set! client c)
         (for ([type (in-list types)]
               [bstr (in-list bstrs)])
@@ -113,6 +123,7 @@
      (with-autorelease
       (let ([pasteboard (tell NSPasteboard generalPasteboard)])
         (tell pasteboard clearContents)
+        (get-client) ; notices that a client has been replaced
         (let ([copied-objects (tell NSArray arrayWithObject: image)])
           (tell pasteboard writeObjects: copied-objects)
           (void)))))))

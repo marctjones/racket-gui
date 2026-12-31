@@ -269,7 +269,7 @@
          (send wx get-saved-selected))))
 (define (range-substring s range)
   (let ([start (min (max 0 (NSRange-location range)) (string-length s))])
-    (substring s start (max (+ start (NSRange-length range)) 
+    (substring s start (min (+ start (NSRange-length range)) 
                             (string-length s)))))
 
 (define-objc-class InputMethodPanel NSPanel
@@ -487,8 +487,10 @@
          ;; to bubble up immediately without saving the wheel state.
          [(not handled?) #f]
 
-         [(and ((abs delta-y) . < . WHEEL-STEP-AMT)
-               ((abs delta-x) . < . WHEEL-STEP-AMT))
+         [(if (eq? mode 'fraction)
+              (and (zero? delta-y) (zero? delta-x))
+              (and ((abs delta-y) . < . WHEEL-STEP-AMT)
+                   ((abs delta-x) . < . WHEEL-STEP-AMT)))
           (begin0 #t
             (send wx set-wheel-state delta-y delta-x))]
 

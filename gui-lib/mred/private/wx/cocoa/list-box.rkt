@@ -260,7 +260,7 @@
     (let ([col (if (number? col)
                    (order->number col)
                    (col->number col))])
-      (if (col . > . num-columns) ; can happen as column is deleted
+      (if (col . >= . num-columns) ; can happen as column is deleted
           ""
           (list-ref (list-ref itemss col) n))))
 

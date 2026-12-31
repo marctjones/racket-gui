@@ -58,8 +58,8 @@
                   [adj (lambda (v) (/ v 255.0))])
               (CGContextSetRGBFillColor cg
                                         (adj (color-red bg))
-                                        (adj (color-blue bg))
                                         (adj (color-green bg))
+                                        (adj (color-blue bg))
                                         1.0)
               (CGContextFillRect cg r))
             (tellv ctx restoreGraphicsState)))))))
@@ -1039,7 +1039,7 @@
      (define/public (register-collecting-blit x y w h on off on-x on-y off-x off-y)
        (let ([on (fix-bitmap-size on w h on-x on-y)]
              [off (and gc-via-gl?
-                       (fix-bitmap-size off w h on-x on-y))]
+                       (fix-bitmap-size off w h off-x off-y))]
              [s (send on get-backing-scale)]
              [us (send off get-backing-scale)])
          (define (bm->img on s)

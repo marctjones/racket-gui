@@ -18,12 +18,16 @@
       (tellv self release)])
 
 (define (play-sound path async?)
-  (let ([s (as-objc-allocation
-            (tell (tell RacketSound alloc)
-                  initWithContentsOfFile: #:type _NSString (path->string 
-                                                            (path->complete-path path))
-                  byReference: #:type _BOOL #t))]
-        [sema (make-semaphore)])
+  (let ([s (tell (tell RacketSound alloc)
+                 initWithContentsOfFile: #:type _NSString (path->string
+                                                           (path->complete-path path))
+                 byReference: #:type _BOOL #t)])
+    ;; no object if the file doesn't exist or isn't a sound
+    (and s
+         (play (as-objc-allocation s) async?))))
+
+(define (play s async?)
+  (let ([sema (make-semaphore)])
     (tellv s setDelegate: s)
     (set-ivar! s sema sema)
 
@@ -31,9 +35,12 @@
     ; don't want a finalization-triggered release:
     (tellv s retain)
     
-    (and (tell #:type _BOOL s play)
-         (if async?
-             #t
-             (begin
-               (semaphore-wait sema)
-               (get-ivar s result))))))
+    (cond
+      [(tell #:type _BOOL s play)
+       (or async?
+           (begin
+             (semaphore-wait sema)
+             (get-ivar s result)))]
+      [else
+       (tellv s release) ; for `retain` above
+       #f])))
