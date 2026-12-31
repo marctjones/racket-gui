@@ -235,6 +235,11 @@
                                (send root-fake-frame get-eventspace))]
                          [else #f])))
 
+;; Screen positions are measured from the first screen, while "main" is the
+;; one with the active window
+(define (origin-screen)
+  (tell (tell NSScreen screens) objectAtIndex: #:type _NSUInteger 0))
+
 (define frame%
   (class window%
     (init parent
@@ -678,7 +683,7 @@
         (tell cocoa enableCursorRects)))
 
     (define/public (flip-screen y)
-      (let ([f (tell #:type _NSRect (tell NSScreen mainScreen) frame)])
+      (let ([f (tell #:type _NSRect (origin-screen) frame)])
         (- (NSSize-height (NSRect-size f)) y)))
 
     (define/override (flip y h) (flip-screen (+ y h)))
@@ -875,7 +880,7 @@
 (define (location->window x y)
   (let ([n (tell #:type _NSInteger NSWindow 
                  windowNumberAtPoint: #:type _NSPoint 
-                 (let ([f (tell #:type _NSRect (tell NSScreen mainScreen) frame)])
+                 (let ([f (tell #:type _NSRect (origin-screen) frame)])
                    (make-NSPoint x (- (NSSize-height (NSRect-size f)) y)))
                  belowWindowWithWindowNumber: #:type _NSInteger 0)])
     (atomically (let ([b (hash-ref all-windows n #f)])
