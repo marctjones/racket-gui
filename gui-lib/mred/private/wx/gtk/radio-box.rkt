@@ -32,7 +32,8 @@
   (_fun _GtkWidget -> _void)
   (lambda (gtk)
     (let ([wx (gtk->wx gtk)])
-      (when wx
+      ;; The button that is turned off gets this signal, too
+      (when (and wx (gtk_toggle_button_get_active gtk))
         (send wx queue-clicked)))))
 
 (defclass radio-box% item%
