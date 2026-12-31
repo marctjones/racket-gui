@@ -852,7 +852,10 @@ An eventspace's event queue is actually a priority queue with events
  @item{High-priority events installed with @racket[queue-callback]
        have the highest priority.}
 
- @item{Timer events via @racket[timer%] have the second-highest priority.}
+ @item{Timer events via @racket[timer%] have the second-highest priority,
+       except that waiting window-refresh and input events have a short
+       turn after each timer event, so that busy timers do not block a
+       window.}
 
  @item{Window-refresh events have the third-highest priority.}
 
