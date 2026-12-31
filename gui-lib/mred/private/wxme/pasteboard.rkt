@@ -997,7 +997,11 @@
                         (or style
                             (send s-style-list find-or-create-style (snip->style snip) delta)))
                        (send snip size-cache-invalid)
-                       (update-snip snip)
+                       (let ([loc (snip->loc snip)])
+                         (when loc
+                           (set-loc-need-resize?! loc #t)
+                           (set! need-resize? #t)
+                           (update-location loc)))
                        #t)
                      (for/fold ([didit? #f]) ([loc (in-snip-locs)])
                        (if (loc-selected? loc)
