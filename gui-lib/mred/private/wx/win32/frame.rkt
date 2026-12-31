@@ -531,6 +531,20 @@
 	  [wx (box 0)]
 	  [wy (box 0)])
       (display-size sw sh #f 0 void)
+      ;; Stay on the monitor of `wrt`, which has its own origin and size
+      (define-values (sx sy)
+        (cond
+          [wrt
+           (define mi (cast (malloc _MONITORINFO)
+                            _pointer
+                            _MONITORINFO-pointer))
+           (set-MONITORINFO-cbSize! mi (ctype-sizeof _MONITORINFO))
+           (GetMonitorInfoW (MonitorFromWindow (send wrt get-hwnd) MONITOR_DEFAULTTONEAREST) mi)
+           (define r (MONITORINFO-rcWork mi))
+           (set-box! sw (->normal (- (RECT-right r) (RECT-left r))))
+           (set-box! sh (->normal (- (RECT-bottom r) (RECT-top r))))
+           (values (->normal (RECT-left r)) (->normal (RECT-top r)))]
+          [else (values 0 0)]))
       (if wrt
 	  (begin
 	    (send wrt get-size ww wh)
@@ -544,16 +558,16 @@
 		  (->screen
 		   (if (or (eq? mode 'both)
 			   (eq? mode 'horizontal))
-		       (max 0 
-			    (min (- (unbox sw) (unbox w))
+		       (max sx
+			    (min (- (+ sx (unbox sw)) (unbox w))
 				 (+ (quotient (- (unbox ww) (unbox w)) 2) 
 				    (unbox wx))))
 		       (get-x)))
 		  (->screen
 		   (if (or (eq? mode 'both)
 			   (eq? mode 'vertical))
-		       (max 0
-			    (min (- (unbox sh) (unbox h))
+		       (max sy
+			    (min (- (+ sy (unbox sh)) (unbox h))
 				 (+ (quotient (- (unbox wh) (unbox h)) 2) 
 				    (unbox wy))))
 		       (get-x)))
