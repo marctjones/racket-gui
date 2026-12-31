@@ -38,6 +38,9 @@
 
 (define-comdlg32 GetSaveFileNameW (_wfun _OPENFILENAME-pointer -> _BOOL))
 (define-comdlg32 GetOpenFileNameW (_wfun _OPENFILENAME-pointer -> _BOOL))
+(define-comdlg32 CommDlgExtendedError (_wfun -> _DWORD))
+
+(define FNERR_INVALIDFILENAME #x3002)
 
 (define OFN_READONLY                 #x00000001)
 (define OFN_OVERWRITEPROMPT          #x00000002)
@@ -55,6 +58,8 @@
 (define OFN_EXPLORER                 #x00080000)
 
 (define BUFFER-LEN 4096)
+;; With 'multi, the names of all chosen files have to fit:
+(define MULTI-BUFFER-LEN (* 512 1024))
 
 (define-cstruct _BROWSEINFO
   ([hwndOwner _HWND]
@@ -110,6 +115,24 @@
 (define (do-file-selector message directory filename 
                           extension
                           filters style parent)
+  (define buffer-len (if (memq 'multi style) MULTI-BUFFER-LEN BUFFER-LEN))
+  ;; The result is a path, a list of paths, #f, or an error code
+  (define result
+    (run-file-selector message directory filename extension filters style parent buffer-len))
+  (cond
+    [(not (exact-integer? result)) result]
+    [(and filename (= result FNERR_INVALIDFILENAME))
+     ;; The dialog doesn't open with a name that Windows doesn't allow
+     (do-file-selector message directory #f extension filters style parent)]
+    [else
+     (error (if (memq 'put style) 'put-file 'get-file)
+            "file dialog failed\n  error code: 0x~a"
+            (number->string result 16))]))
+
+(define (run-file-selector message directory filename
+                           extension
+                           filters style parent
+                           buffer-len)
   (atomically
    (let* ([pre-ofn
            (make-OPENFILENAME
@@ -126,8 +149,8 @@
             #f
             0 
             0 ; nFilterIndex
-            (malloc 'raw (* BUFFER-LEN (ctype-sizeof _short)))
-            BUFFER-LEN
+            (malloc 'raw (* buffer-len (ctype-sizeof _short)))
+            buffer-len
             #f
             0
             (and directory
@@ -150,20 +173,25 @@
           [ofn (malloc 'raw (ctype-sizeof _OPENFILENAME))])
      (set-cpointer-tag! ofn OPENFILENAME-tag)
      (memcpy ofn pre-ofn 1 _OPENFILENAME)
-     (if filename
-         (let* ([filename (path->string (simplify-path filename #f))]
-                [len (utf-16-length filename)])
+     (ptr-set! (OPENFILENAME-lpstrFile ofn) _uint16 0)
+     (when filename
+       (let* ([filename (path->string (simplify-path filename #f))]
+              [len (utf-16-length filename)])
+         ;; A name that doesn't fit is much longer than Windows allows
+         (when (len . < . buffer-len)
            (memcpy (OPENFILENAME-lpstrFile ofn)
                    (cast filename _string/utf-16 _gcpointer)
                    (+ len 1)
-                   _uint16))
-         (ptr-set! (OPENFILENAME-lpstrFile ofn) _uint16 0))
+                   _uint16))))
      (let ([r (if (memq 'put style)
                   (GetSaveFileNameW ofn)
                   (GetOpenFileNameW ofn))])
        (begin0
-        (and r
-             (if (memq 'multi style)
+        (if (not r)
+            (let ([code (CommDlgExtendedError)])
+              ;; 0 means that the user cancelled
+              (and (not (zero? code)) code))
+            (if (memq 'multi style)
                  (let ([strs
                         (let ([p (OPENFILENAME-lpstrFile ofn)])
                           (let loop ([pos 0])
