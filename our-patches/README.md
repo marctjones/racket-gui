@@ -52,7 +52,6 @@ Nothing here is sent to Racket's developers unless Marc says so.
 | `patch/336-preference-callbacks` | One commit: changes that preference callbacks make to the callbacks are lost ([write-up](fixes/issue-336.md)) |
 | `patch/337-load-file-prompt` | One commit: load-file/gui-error asks for the file twice ([write-up](fixes/issue-337.md)) |
 | `patch/338-frame-details` | One commit: position, status line, callbacks and right-aligned text of frames ([write-up](fixes/issue-338.md)) |
-| `patch/341-pasteboard-undo-steps` | One commit: a single undo removes everything inserted in a pasteboard |
 | `patch/341-pasteboard-undo-steps` | One commit: a single undo removes everything inserted in a pasteboard ([write-up](fixes/issue-341.md)) |
 | `patch/344-stopped-colorer` | One commit: settings disturb an editor without a colorer ([write-up](fixes/issue-344.md)) |
 | `patch/345-dragable-minimums` | One commit: dragable panels push a child out of the window ([write-up](fixes/issue-345.md)) |
