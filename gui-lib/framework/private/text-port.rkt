@@ -547,6 +547,7 @@
       (define/private (do-insertion txts showing-input?)
         (define locked? (is-locked?))
         (define sf? (get-styles-fixed))
+        (define old-allow-edits? allow-edits?)
         (begin-edit-sequence #f)
         (lock #f)
         (set-styles-fixed #f)
@@ -606,10 +607,12 @@
                     data)
                    ((snip-special? data)
                     (define snip (snip-special->snip data))
-                    (send snip set-style style)
-                    (if (exn:fail? snip)
-                        (markup->snip (image-markup-alt-markup markup) style #f)
-                        snip))
+                    (cond
+                      [(exn:fail? snip)
+                       (markup->snip (image-markup-alt-markup markup) style #f)]
+                      [else
+                       (send snip set-style style)
+                       snip]))
                    (else
                     (markup->snip (image-markup-alt-markup markup) style #f)))))
 
@@ -664,7 +667,7 @@
                               (insert-markup-top-level markup style))
                             (horizontal-markup-markups markup))]
                  [(vertical-markup? markup)
-                  (define pos (get-end-position))
+                  (define pos insertion-point)
                   (if (= pos (line-start-position (position-line pos))) ; at bol?
                       (for-each/between (lambda (markup)
                                           (insert-markup-top-level markup style))
@@ -721,7 +724,7 @@
              
              (loop (cdr txts))]))
         (set-styles-fixed sf?)
-        (set! allow-edits? #f)
+        (set! allow-edits? old-allow-edits?)
         (lock locked?)
         (unless showing-input?
           (when box-input

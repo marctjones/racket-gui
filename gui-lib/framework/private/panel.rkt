@@ -30,9 +30,12 @@
           (error 'single-mixin::after-new-child
                  "all children must implement window<%>, got ~e"
                  c))
-        (if current-active-child
-            (send c show #f)
-            (set! current-active-child c)))
+        (cond
+          [(eq? c current-active-child)
+           ;; it was deleted and is now back
+           (void)]
+          [(active-child) (send c show #f)]
+          [else (set! current-active-child c)]))
       [define/override (container-size l)
         (if (null? l)
             (values 0 0)
@@ -68,7 +71,10 @@
       [define current-active-child #f]
       (define/public active-child
         (case-lambda
-          [() current-active-child]
+          [()
+           ;; the active child may have been deleted
+           (and (memq current-active-child (get-children))
+                current-active-child)]
           [(x) 
            (unless (memq x (get-children))
              (error 'active-child "got a panel that is not a child: ~e" x))

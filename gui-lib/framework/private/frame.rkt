@@ -1926,12 +1926,17 @@
                "expected either #f or a text:delegate<%> object, got ~e" 
                t))
       (unless (eq? delegated-text t)
+        (when (and shown? delegated-text (not t))
+          (send delegated-text set-delegate #f))
         (set! delegated-text t)
         (when shown?
-          (unless (send (get-delegated-text) get-delegate)
-            (send (get-delegated-text) set-delegate 
-                  (new delegatee-text%)))
-          (send delegate-ec set-editor (send (get-delegated-text) get-delegate)))))
+          (cond
+            [t
+             (unless (send t get-delegate)
+               (send t set-delegate (new delegatee-text%)))
+             (send delegate-ec set-editor (send t get-delegate))]
+            [else
+             (send delegate-ec set-editor #f)]))))
     
     [define rest-panel 'uninitialized-root]
     [define super-root 'uninitialized-super-root]
@@ -2489,13 +2494,15 @@
 
     (define/public-final (search-string-changed) (search-parameters-changed))
     (define/private (search-parameters-changed)
-      (let ([str (send find-edit get-text)])
-        (when text-to-search
-          (send text-to-search set-searching-state
-                (if (equal? str "") #f str)
-                case-sensitive-search?
-                replace-visible?
-                #t))))
+      ;; there is no find-edit until the search bar is opened
+      (when find-edit
+        (let ([str (send find-edit get-text)])
+          (when text-to-search
+            (send text-to-search set-searching-state
+                  (if (equal? str "") #f str)
+                  case-sensitive-search?
+                  replace-visible?
+                  #t)))))
     
     (define/public (search-hidden?) hidden?)
     
@@ -2610,8 +2617,8 @@
     (define/public (replace-all)
       (unhide-search #f)
       (define txt (get-text-to-search))
-      (when txt
-        (define search-str (send find-edit get-text))
+      (define search-str (send find-edit get-text))
+      (when (and txt (not (equal? search-str "")))
         (define ht (make-mutable-object=-hash))
         (send txt begin-edit-sequence)
         (dict-set! ht txt #t)

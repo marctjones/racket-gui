@@ -367,9 +367,10 @@
               [else
                (set! all-string-snips-state #f)]))))
     
-      (define/augment (on-delete start end)
-        (inner (void) on-delete start end)
+      (define/augment (on-delete start len)
+        (inner (void) on-delete start len)
         (when (equal? all-string-snips-state #f)
+          (define end (+ start len))
           (let loop ([s (find-snip start 'after-or-none)]
                      [i start])
             (cond
