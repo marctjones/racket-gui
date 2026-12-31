@@ -394,7 +394,7 @@
              (cond
                [fitting-one
                 (vector-set! vec id fitting-one)
-                (set! next-major-dim-tot (- major-dim-tot fitting-one))]
+                (set! next-major-dim-tot (- next-major-dim-tot fitting-one))]
                [else
                 (set! next-percentages (cons percentage next-percentages))
                 (set! next-major-dim-mins (cons major-dim-min next-major-dim-mins))
