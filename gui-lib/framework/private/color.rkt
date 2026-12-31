@@ -294,14 +294,15 @@ added get-regions
         (set! spell-check-text? s)
         (spell-checking-values-changed)))
     (define/private (spell-checking-values-changed)
-      (reset-tokens)
-      (_start-colorer token-sym->style get-token pairs))
+      ;; a stopped colorer looks at the new values when it is started
+      (unless stopped?
+        (reset-tokens)
+        (_start-colorer token-sym->style get-token pairs)))
     (define current-dict (preferences:get 'framework:aspell-dict))
     (define/public (set-spell-current-dict d)
       (unless (equal? d current-dict)
         (set! current-dict d)
-        (reset-tokens)
-        (_start-colorer token-sym->style get-token pairs)))
+        (spell-checking-values-changed)))
     (define/public (get-spell-current-dict) current-dict)
     
     ;; ---------------------- Multi-threading ---------------------------
@@ -783,6 +784,10 @@ added get-regions
     
     (define/private (toggle-color on?)
       (cond
+        ;; without a running colorer, none of the
+        ;; colors in the text are the colorer's
+        (stopped?
+         (set! should-color? on?))
         ((and frozen? (not (equal? on? should-color?)))
          (set! should-color? on?)
          (set! force-recolor-after-freeze #t))
