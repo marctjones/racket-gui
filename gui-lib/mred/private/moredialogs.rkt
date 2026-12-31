@@ -49,7 +49,9 @@
       (define number-callback
 	(lambda (f ev)
 	  (let ([e (send f get-editor)]
-		[ok? (real? (string->number (send f get-value)))])
+		;; `ps-setup%` accepts no others
+		[ok? (let ([n (string->number (send f get-value))])
+		       (and (real? n) (<= 0 n) (< n +inf.0)))])
 	    (send e change-style 
 		  (send (make-object wx:style-delta%) 
 			set-delta-background 
@@ -143,6 +145,8 @@
 	  (let ([s (make-object wx:ps-setup%)]
 		[gv (lambda (c b)
 		      (or (string->number (send c get-value)) (unbox b)))])
+	    ;; Keep what the dialog doesn't show
+	    (send s copy-from pss #t)
 	    (send s set-paper-name (send paper get-string-selection))
 	    (send s set-orientation (if (positive? (send orientation get-selection))
 					'landscape
