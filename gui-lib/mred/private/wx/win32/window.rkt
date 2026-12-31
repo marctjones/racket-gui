@@ -588,7 +588,8 @@
            [(one integer) amt]
            [(fraction)
             (unless (zero? amt)
-              (do-key w msg down lParam #f #f void (/ amt (exact->inexact wheel-delta))))
+              (do-key w msg (if (negative? amt) down up) lParam #f #f void
+                      (/ (abs amt) (exact->inexact wheel-delta))))
             0.0])]
         [(negative? amt)
          (case wheel-steps-mode
