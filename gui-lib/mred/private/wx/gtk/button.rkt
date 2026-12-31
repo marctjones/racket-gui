@@ -70,7 +70,7 @@
 						  (->screen 1.0))])
                       (atomically
                        (let ([gtk (if (pair? label)
-                                      (as-gtk-allocation (gtk_new_with_mnemonic (cadr label)))
+                                      (as-gtk-allocation (gtk_new_with_mnemonic (mnemonic-string (cadr label))))
                                       (as-gtk-allocation (gtk_new)))]
                              [image-gtk (gtk_image_new_from_pixbuf pixbuf)])
                          (release-pixbuf pixbuf)
