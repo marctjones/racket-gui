@@ -54,6 +54,9 @@
                       [behavior behavior]
                       [line-spacing (get-line-spacing)])])
           (copy-self-to m)
+          ;; if the cue text is gone here, don't
+          ;; clear the user's text in the copy
+          (set-field! first-focus? m first-focus?)
           m))
       
       ;; Insert the cue text into the text% on instantiation

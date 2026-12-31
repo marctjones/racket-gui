@@ -19,8 +19,9 @@ pressed---in both cases when the button is not checked by the
 user.  The @racket[images-on] argument similarly determines the images
 for then the button is checked.
 
-The @racket[turn-on] and @racket[turn-off] callbacks are invoked when
-the button changes to checked or unchecked, respectively.
+The @racket[turn-off] callback is invoked when the button changes to
+checked, and the @racket[turn-on] callback is invoked when it changes
+to unchecked.
 
 The @racket[state] argument determines whether the button is initially
 checked.}
