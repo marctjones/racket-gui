@@ -62,7 +62,9 @@
     [else
      (define cust (make-custodian))
      (define sp (open-output-string))
-     (define timeout-amount .1)
+     ;; the wait is over as soon as the program ends, which is usually after
+     ;; a few milliseconds, but a first start from a slow disk takes longer
+     (define timeout-amount 2)
      (define timed-out?
        (parameterize ([current-custodian cust])
          (define proc-lst (start-aspell asp #f))
@@ -98,12 +100,15 @@
 (define change-dict-chan (make-channel))
 (define aspell-thread #f)
 (define (start-aspell-thread)
-  (unless aspell-thread
+  (unless (and aspell-thread
+               (not (thread-dead? aspell-thread)))
     (set! aspell-thread
           (thread
            (λ () 
              (define aspell-proc #f)
              (define already-attempted-aspell? #f)
+             ;; a process that ends after it has given an answer is replaced
+             (define answered? #f)
              (define current-dict #f)
              (define is-actually-aspell? #f)
              
@@ -114,9 +119,11 @@
                  (when asp
                    (set! aspell-proc (start-aspell asp current-dict))
                    (define line (with-handlers ((exn:fail? exn-message))
-                                  (read-line (list-ref aspell-proc 0))))
+                                  (and (sync/timeout 2 (list-ref aspell-proc 0))
+                                       (read-line (list-ref aspell-proc 0)))))
                    (asp-log (format "framework: started speller: ~a" line))
-                   (when (regexp-match? #rx"[Aa]spell" line)
+                   (when (and (string? line)
+                              (regexp-match? #rx"[Aa]spell" line))
                      (set! is-actually-aspell? #t))
                    
                    (when (and (string? line)
@@ -139,11 +146,17 @@
                (asp-log (format "aspell.rkt: shutdown connection to aspell: ~a" why))
                (define proc (list-ref aspell-proc 4))
                (close-input-port (list-ref aspell-proc 0))
-               (close-output-port (list-ref aspell-proc 1))
+               ;; closing sends what is still in the buffer, which fails
+               ;; if the process has ended
+               (with-handlers ([exn:fail? void])
+                 (close-output-port (list-ref aspell-proc 1)))
                (close-input-port (list-ref aspell-proc 3))
                (proc 'kill)
                (set! aspell-proc #f)
-               (set! is-actually-aspell? #f))
+               (set! is-actually-aspell? #f)
+               (when answered?
+                 (set! answered? #f)
+                 (set! already-attempted-aspell? #f)))
 
              (define (is-ascii? l)
                (for/and ([s (in-string l)])
@@ -160,7 +173,17 @@
                         (shutdown-aspell "changing dictionary")
                         (set! already-attempted-aspell? #f))
                       (set! current-dict new-dict))
-                    (unless aspell-proc (fire-up-aspell))
+                    (define (handle-write-err x)
+                      (asp-log
+                       (format "error writing to the aspell process: ~a"
+                               (exn-message x)))
+                      #f)
+                    (unless aspell-proc
+                      (unless (with-handlers ([exn:fail? handle-write-err])
+                                (fire-up-aspell)
+                                #t)
+                        (when aspell-proc
+                          (shutdown-aspell "could not start"))))
                     (define (send-resp resp)
                       (sync (channel-put-evt resp-chan resp)
                             nack-evt))
@@ -173,13 +196,19 @@
                        
                        ;; always lead with a ^ character so aspell
                        ;; doesn't interpret anything as a command
-                       (display "^" stdin)
-                       (display line stdin) 
-                       (newline stdin)
-                       (flush-output stdin)
+                       (define sent?
+                         (with-handlers ([exn:fail? handle-write-err])
+                           (display "^" stdin)
+                           (display line stdin)
+                           (newline stdin)
+                           (flush-output stdin)
+                           #t))
                        (let loop ([resp '()])
-                         (define check-on-aspell (sync/timeout .5 stdout))
+                         (define check-on-aspell (and sent? (sync/timeout .5 stdout)))
                          (cond
+                           [(not sent?)
+                            (send-resp '())
+                            (shutdown-aspell "process ended")]
                            [check-on-aspell
                             (define (handle-err x)
                               (asp-log
@@ -192,7 +221,9 @@
                               [(eof-object? l) 
                                (send-resp '())
                                (shutdown-aspell "got eof from process")]
-                              [(equal? l "") (send-resp (reverse resp))]
+                              [(equal? l "")
+                               (set! answered? #t)
+                               (send-resp (reverse resp))]
                               [(regexp-match #rx"^[*]" l) (loop resp)]
                               [(regexp-match #rx"^[&] ([^ ]*) [0-9]+ ([0-9]+): (.*)$" l) 
                                =>
@@ -227,7 +258,7 @@
      '()]
     [else
      (when dict
-       (unless (member dict (get-aspell-dicts))
+       (unless (member dict (or (get-aspell-dicts) '()))
          (set! dict #f)))
      
      (start-aspell-thread)
