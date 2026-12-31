@@ -2578,7 +2578,11 @@
                    [(and ((clickback-start c) . > . start) 
                          ((clickback-end c) . > . end))
                     (set-clickback-start! c start)
-                    (set-clickback-end! c (+ (clickback-end c) d))]))
+                    (set-clickback-end! c (+ (clickback-end c) d))]
+                   [(and ((clickback-start c) . < . start)
+                         ((clickback-end c) . > . start))
+                    ;; deletion that goes on after the clickback
+                    (set-clickback-end! c start)]))
                 clickbacks)
       (set! clickbacks
             (filter (lambda (c)
