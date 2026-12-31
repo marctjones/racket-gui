@@ -416,14 +416,13 @@
                   [dc #f])
           (set-box! dc (send s-admin get-dc scrollx scrolly))
         (when dc
-          (let ([x (+ (send event get-x) scrollx)]
-                [y (+ (send event get-y) scrolly)])
-            (if s-caret-snip
-                (let ([loc (snip->loc s-caret-snip)])
-                  (send s-caret-snip on-char
-                        dc (loc-x loc) (loc-y loc) (- x scrollx) (- y scrolly)
-                        event))
-                (on-local-char event)))))))
+          (if s-caret-snip
+              (let ([loc (snip->loc s-caret-snip)])
+                (send s-caret-snip on-char
+                      dc (- (loc-x loc) scrollx) (- (loc-y loc) scrolly)
+                      (loc-x loc) (loc-y loc)
+                      event))
+              (on-local-char event))))))
 
   (def/override (on-default-char [key-event% event])
     (when s-admin
@@ -1583,7 +1582,7 @@
           (let-boxes ([x 0.0]
                       [y 0.0]
                       [ok? #f])
-              (set-box! ok? (get-snip-location s-caret-snip y))
+              (set-box! ok? (get-snip-location s-caret-snip x y))
             (when ok?
               (send s-caret-snip blink-caret dc (- x dx) (- y dy))))))))
 
