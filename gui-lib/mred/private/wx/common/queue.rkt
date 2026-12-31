@@ -192,6 +192,18 @@
       (send f destroy))
     (hash-remove! active-eventspaces (eventspace-handler-thread e))))
 
+;; A turn between two timer callbacks is one event, and more only if they
+;; start within this time:
+(define turn-msecs 10)
+(define (use-turn turn)
+  (if (eq? turn #t)
+      (+ (current-inexact-milliseconds) turn-msecs)
+      turn))
+(define (turn? turn)
+  (and turn
+       (or (eq? turn #t)
+           (< (current-inexact-milliseconds) turn))))
+
 (define platform-queue-sync void)
 (define (set-platform-queue-sync! proc)
   (set! platform-queue-sync proc))
@@ -209,6 +221,13 @@
                                     [hi (mcons #f #f)]
                                     [timer (box '())]
                                     [timer-counter 0]
+                                    ;; After a timer callback, refresh events and then
+                                    ;; medium-level events have a turn before the next
+                                    ;; timer, so that busy timers don't block a window.
+                                    ;; A turn is #f for none, #t when not yet used, or
+                                    ;; the time when it ends:
+                                    [refresh-turn #f]
+                                    [med-turn #f]
                                     [newly-posted-sema (make-semaphore)])
                                 (let* ([check-done
                                         (lambda ()
@@ -245,6 +264,10 @@
                                                               (set-mcar! q (mcdr (mcar q)))
                                                               (unless (mcar q)
                                                                 (set-mcdr! q #f))
+                                                              (when (eq? q refresh)
+                                                                (set! refresh-turn (use-turn refresh-turn)))
+                                                              (when (eq? q med)
+                                                                (set! med-turn (use-turn med-turn)))
                                                               (end-atomic)
                                                               result))))))]
                                        [remove-timer
@@ -269,6 +292,8 @@
                                                              (lambda (_)
                                                                (start-atomic)
                                                                (remove-timer v timer)
+                                                               (set! refresh-turn #t)
+                                                               (set! med-turn #t)
                                                                (end-atomic)
                                                                (timed-val v)))))))))]
                                        [timer-first-wait
@@ -284,6 +309,8 @@
                                            (wrap-evt (semaphore-peek-evt newly-posted-sema)
                                                      (lambda (_) #f))
                                            (or (first hi peek?)
+                                               (and (turn? refresh-turn) (first refresh peek?))
+                                               (and (turn? med-turn) (first med peek?))
                                                (timer-first-ready timer peek?)
                                                (first refresh peek?)
                                                (first med peek?)
