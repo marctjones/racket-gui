@@ -189,11 +189,11 @@
 
     (define/augment (on-save-file path format)
       (on-load/save-file path)
-      (inner (void) on-load-file path format))
+      (inner (void) on-save-file path format))
 
     (define/augment (after-save-file success?)
       (after-load/save-file)
-      (inner (void) after-load-file success?))
+      (inner (void) after-save-file success?))
 
     (define on/after-communication-channel #f)
     
