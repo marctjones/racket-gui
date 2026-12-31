@@ -2015,9 +2015,12 @@
 
   (def/override (end-edit-sequence)
     (set! sequence (sub1 sequence))
+    (when (zero? sequence)
+      ;; even if write-locked, as at the end of an insertion or deletion,
+      ;; so that the next change is a separate step for undo
+      (set! sequence-streak? #f))
     (when (and (zero? sequence)
                (zero? write-locked))
-      (set! sequence-streak? #f)
       (update-needed)
       (after-edit-sequence))
     (when (positive? s-noundomode)
