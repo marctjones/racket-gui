@@ -368,13 +368,20 @@
                                   "firebrick"
                                   "pink"))))))
           (define bp (make-object horizontal-pane% f))
+          ;; The last valid one is used while the field has no valid number
+          (define current-alpha (if color (send color alpha) 1.0))
+          (define (get-current-alpha)
+            (define n (string->number (send alpha get-value)))
+            (when (and (real? n) (<= 0 n 1))
+              (set! current-alpha n))
+            current-alpha)
           (define (get-current-color)
             (make-object wx:color% 
               (send red get-value)
               (send green get-value)
               (send blue get-value)
               (if alpha
-                  (string->number (send alpha get-value))
+                  (get-current-alpha)
                   1.0)))
           (define (install-color color)
             (send red set-value (send color red))
