@@ -284,9 +284,16 @@
     (inherit enable-sha1)
     (enable-sha1)))
 
+;; evt : (or/c filesystem-change-evt? #f)
+;; a #f means that the file cannot be watched
+;; (e.g. it does not exist), so stop monitoring it
 (define (monitor-a-file txt path evt eventspace)
-  (define the-sha1 (send txt get-file-sha1))
-  (channel-put monitor-a-file-chan (vector txt path the-sha1 evt eventspace)))
+  (cond
+    [evt
+     (define the-sha1 (send txt get-file-sha1))
+     (channel-put monitor-a-file-chan (vector txt path the-sha1 evt eventspace))]
+    [else
+     (un-monitor-a-file txt)]))
 (define monitor-a-file-chan (make-channel))
 
 (define (monitored-file-sha1-will-change txt)
@@ -397,7 +404,12 @@
                  (queue-callback
                   (λ ()
                     (send txt autoload-file-changed))))
-               ;; we also reenable the monitor here
-               (loop (hash-set state txt
-                               (struct-copy monitored a-monitored
-                                            [evt new-evt])))])))))))))
+               ;; we also reenable the monitor here,
+               ;; if it is possible to create an evt
+               (cond
+                 [new-evt
+                  (loop (hash-set state txt
+                                  (struct-copy monitored a-monitored
+                                               [evt new-evt])))]
+                 [else
+                  (loop (hash-remove state txt))])])))))))))
