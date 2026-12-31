@@ -32,6 +32,28 @@
 
 (define on-terminal-run (make-parameter void))
 
+;; -> (bytes -> string)
+;; returns a function that decodes the pieces of a stream of bytes, one after the
+;; other. It keeps the bytes of a character that is incomplete at the end of a piece
+;; for the next one, and turns bytes that are not UTF-8 into #\uFFFD
+(define (make-utf-8-decoder)
+  (define incomplete #"")
+  (λ (new-bytes)
+    (define all (bytes-append incomplete new-bytes))
+    (define complete-end (- (bytes-length all) (incomplete-suffix-length all)))
+    (set! incomplete (subbytes all complete-end))
+    (bytes->string/utf-8 all #\uFFFD 0 complete-end)))
+
+;; the number of bytes at the end of `bs` that are the
+;; start of a UTF-8 encoded character, but not all of it
+(define (incomplete-suffix-length bs)
+  (define len (bytes-length bs))
+  (or (for/first ([n (in-range 1 (+ 1 (min 3 len)))]
+                  #:when (regexp-match? #px#"^(?:[\xC2-\xF4]|\xE0[\xA0-\xBF]|[\xE1-\xEC\xEE\xEF][\x80-\xBF]|\xED[\x80-\x9F]|\xF0[\x90-\xBF][\x80-\xBF]?|[\xF1-\xF3][\x80-\xBF]{1,2}|\xF4[\x80-\x8F][\x80-\xBF]?)$"
+                                       bs (- len n)))
+        n)
+      0))
+
 ;; creates a frame and sets up the current error and output ports
 ;; before calling `do-install'. 
 ;; runs the installer in a separate thread and returns immediately,
@@ -170,14 +192,17 @@
       (semaphore-wait setup-sema))
   
   (define (mk-port style)
+    ;; accessed only on the handler thread of `inst-eventspace`
+    (define decode (make-utf-8-decoder))
     (make-output-port
      #f
      always-evt
      (lambda (bytes start end flush? enable-break?)
-       (define str (bytes->string/utf-8 (subbytes bytes start end)))
+       (define new-bytes (subbytes bytes start end))
        (parameterize ([current-eventspace inst-eventspace])
          (queue-callback
           (lambda ()
+            (define str (decode new-bytes))
             (define lp (send text last-position))
             (send text begin-edit-sequence)
             (send text lock #f)
