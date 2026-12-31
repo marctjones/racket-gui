@@ -543,7 +543,12 @@ Given a @techlink{location} in the editor, returns the line at the
            (or/c exact-nonnegative-integer? #f)]{
 
 Like @method[text% find-string], but specifically finds a paragraph
-break (possibly more efficiently than searching text).}
+break (possibly more efficiently than searching text).
+
+If there is no further paragraph break in the given direction, the
+result is the end or the start of the editor's content, instead of
+@racket[#f]. The result is @racket[#f] only if the @techlink{position}
+that is found is beyond @racket[end].}
 
 
 @defmethod[(find-next-non-string-snip [after (or/c (is-a?/c snip%) #f)])

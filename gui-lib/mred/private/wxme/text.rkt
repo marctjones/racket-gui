@@ -3790,12 +3790,12 @@
     (define end 
       (cond
         [(equal? _end 'eof) (if (equal? direction 'forward) (last-position) 0)]
-        [else _end]))
+        [else (min _end (last-position))]))
     (define start
       (cond
         [(equal? _start 'start)
          (get-start-position)]
-        [else _start]))
+        [else (min _start (last-position))]))
     (define forward? (equal? direction 'forward))
     (define word
       (cond
@@ -3829,7 +3829,9 @@
                                  just-one? case-sens? forward? recur-inside? beginning-of-match?)
     (define word (if case-sens?
                      _word
-                     (string-downcase _word)))
+                     ;; character by character, like the text below, since
+                     ;; the case of a letter can depend on its neighbors
+                     (list->string (for/list ([c (in-string _word)]) (char-foldcase c)))))
     (define latest-snip-str #f)
     (define latest-snip-len #f)
     (define latest-snip-position #f)
@@ -3885,7 +3887,7 @@
          (send latest-snip get-text! latest-snip-str 0 latest-snip-len 0)
          (unless case-sens?
            (for ([c (in-range latest-snip-len)])
-             (string-set! latest-snip-str c (char-downcase (string-ref latest-snip-str c)))))
+             (string-set! latest-snip-str c (char-foldcase (string-ref latest-snip-str c)))))
          (cond
            [(and (is-a? latest-snip editor-snip%)
                  (recur-inside? latest-snip))
