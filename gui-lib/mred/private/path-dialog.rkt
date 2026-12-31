@@ -218,12 +218,15 @@
       ;; Utilities
 
       (define (return r)
-        (set! result (let loop ([r r])
-                       (cond [(list? r) (map loop r)]
-                             [(path? r) r]
-                             [(string? r) (string->path r)]
-                             [(not r) r]
-                             [else (error-popup "internal error!")])))
+        ;; set `result' only when it is final, since the dialog can be
+        ;; closed later without going through `return' again
+        (define new-result
+          (let loop ([r r])
+            (cond [(list? r) (map loop r)]
+                  [(path? r) r]
+                  [(string? r) (string->path r)]
+                  [(not r) r]
+                  [else (error-popup "internal error!")])))
         (when (or (not r)    ; when returning something
                   multi?     ; single
                   (not put?) ; and we're in put? mode
@@ -235,7 +238,7 @@
                                          this '(yes-no))))
           (with-handlers ([exn? (lambda (e) (error-popup (exn-message e)))]
                           [void? (lambda (e) #t)]) ; no error, and no return
-            (when guard (set! result (guard result)))
+            (set! result (if guard (guard new-result) new-result))
             (send this show #f))))
 
       (define (error-popup fmt . args)
