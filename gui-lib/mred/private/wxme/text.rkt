@@ -2158,6 +2158,12 @@
                              [(refresh-end . >= . end)
                               (set! refresh-end (- refresh-end dellen))]))
 
+                          ;; if the last snip was in front of an automatic line break,
+                          ;; there's nothing left to break
+                          (when (and (has-flag? (snip->flags last-snip) NEWLINE)
+                                     (not (has-flag? (snip->flags last-snip) HARD-NEWLINE)))
+                            (set-snip-flags! last-snip (remove-flag (snip->flags last-snip) NEWLINE)))
+
                           (set! extra-line? (has-flag? (snip->flags last-snip) NEWLINE))
 
                           (when (and scroll-ok? (= start startpos))
