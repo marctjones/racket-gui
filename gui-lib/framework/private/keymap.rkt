@@ -87,7 +87,7 @@
   (define (remove-user-keybindings-file spec)
     (let/ec k
       (let ([km (hash-ref user-keybindings-files spec (λ () (k (void))))])
-        (send global remove-chained-keymap km)
+        (send user-keymap remove-chained-keymap km)
         (hash-remove! user-keybindings-files spec))))
   
   (define (remove-chained-keymap ed keymap-to-remove)
@@ -114,7 +114,7 @@
                   (c-loop (cdr child-keymaps))]))])))))
   
   (define (set-chained-keymaps parent-keymap children-keymaps)
-    (for-each (λ (orig-sub) (send parent-keymap remove-chained-keymap))
+    (for-each (λ (orig-sub) (send parent-keymap remove-chained-keymap orig-sub))
               (send parent-keymap get-chained-keymaps))
     (for-each (λ (new-sub) (send parent-keymap chain-to-keymap new-sub #f))
               children-keymaps))
