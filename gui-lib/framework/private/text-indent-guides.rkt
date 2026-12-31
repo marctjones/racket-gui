@@ -44,7 +44,6 @@
                find-position
                begin-edit-sequence
                end-edit-sequence
-               in-edit-sequence?
                invalidate-bitmap-cache)
 
       (define on-delete-contract-start #f)
@@ -58,18 +57,24 @@
       (define find-indent-cache (make-string 0))
 
       ;; boolean?
-      ;; #t => call recalculate-x-for-guides at the
-      ;;       end of the enclosing edit-sequence
-      (define recalculate-x-for-guides-after-edit-sequence #f)
+      ;; #t => the `x` fields in `guides` may be out of date;
+      ;;       drawing doesn't use them (it computes the coordinates of
+      ;;       just the guides that it draws), so that a change
+      ;;       doesn't have to visit all of the lines
+      (define guide-xs-out-of-date? #f)
 
       ;; para -o> guide
       (define guides #f)
-      (define/public-final (get-guides) guides)
+      (define/public-final (get-guides)
+        (when (and guides guide-xs-out-of-date?)
+          (recalculate-x-for-guides))
+        guides)
       (define/public-final (show-indent-guides! on?)
         (cond
           [on?
            (unless guides
              (set! guides (make-adjustable-skip-list))
+             (set! guide-xs-out-of-date? #f)
              (recalculate-lines-guides 0 (last-paragraph)))]
           [else
            (when guides
@@ -239,8 +244,14 @@
                         '())))
            (define before (skip-list-ref guides para #f))
            (cond
-             [(equal? before a-guide)
-              (values (guide-x before) #f)]
+             [(and before
+                   (equal? (guide-indent before) (guide-indent a-guide))
+                   (equal? (guide-guides before) (guide-guides a-guide)))
+              ;; ignore the difference when only the `x` fields differ, as
+              ;; they may be out of date for all of the lines that follow
+              (define width (max (unbox bx) (guide-x before)))
+              (set-guide-x! before (unbox bx))
+              (values width #f)]
              [else
               (skip-list-set! guides para a-guide)
               (cond
@@ -308,22 +319,24 @@
             [(not snip) (values para-start #f)]
             [else (values para-start indent)])))
 
-      ;; when the sizing information has changed, this function
-      ;; recomputes the editor coordinates that are stored in `guides`
+      ;; recomputes the editor coordinates that are stored in `guides`;
+      ;; this visits all of the lines, so it isn't used for drawing
       (define/private (recalculate-x-for-guides)
+        (set! guide-xs-out-of-date? #f)
         (define bx (box 0))
         (for ([(para guide) (in-dict guides)])
           (define para-start (paragraph-start-position para))
           (when (guide-indent guide)
             (calculate-guide-x para-start (guide-indent guide) bx)
             (set-guide-x! guide (unbox bx)))))
-      (define/private (trigger-recalculate-x-for-guides)
-        (cond
-          [(in-edit-sequence?)
-           (set! recalculate-x-for-guides-after-edit-sequence #t)]
-          [else
-           (recalculate-x-for-guides)]))
-    
+
+      ;; returns the current editor coordinate of the guide that starts at `para`,
+      ;; which must not be blank
+      (define/private (current-guide-x para guide)
+        (define bx (box 0))
+        (calculate-guide-x (paragraph-start-position para) (guide-indent guide) bx)
+        (unbox bx))
+
       (define/private (calculate-guide-x para-start indent bx)
         (position-location (+ para-start indent) bx #f #t #t))
 
@@ -352,18 +365,13 @@
       (define/augment (on-change)
         (when guides
           (reset-initial-pending-lines-cache)
-          (trigger-recalculate-x-for-guides))
+          (set! guide-xs-out-of-date? #t))
         (inner (void) on-change))
       (define/augment (on-reflow)
         (when guides
           (reset-initial-pending-lines-cache)
-          (trigger-recalculate-x-for-guides))
+          (set! guide-xs-out-of-date? #t))
         (inner (void) on-reflow))
-      (define/augment (after-edit-sequence)
-        (when recalculate-x-for-guides-after-edit-sequence
-          (set! recalculate-x-for-guides-after-edit-sequence #f)
-          (recalculate-x-for-guides))
-        (inner (void) after-edit-sequence))
 
       (define/private (scan-blank-backwards para)
         ;; scan backwards to include any blank paragraphs above `para`
@@ -455,7 +463,7 @@
                (define g (skip-list-ref guides para))
                (cond
                  [(and (guide-indent g) (= (guide-indent g) (car pending-xs)))
-                  (hash-set! pending-lines (guide-indent g) (cons (guide-x g) top-para))
+                  (hash-set! pending-lines (guide-indent g) (cons (current-guide-x para g) top-para))
                   (loop (cdr pending-xs) (- para 1))]
                  [else
                   (loop pending-xs (- para 1))])))
@@ -487,7 +495,7 @@
                                           #:mode 'write)
                            "\n  ")))
                  (when (pair? guide-xs)
-                   (define x (guide-x (skip-list-ref guides (- para 1))))
+                   (define x (current-guide-x (- para 1) (skip-list-ref guides (- para 1))))
                    (hash-set! pending-lines (car guide-xs) (cons x para)))
                  guide-xs]
                 [else
