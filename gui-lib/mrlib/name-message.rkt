@@ -116,7 +116,7 @@
             (cond
               [(null? paths) (void)]
               [else
-               (make-object menu-item% (car paths) menu
+               (make-object menu-item% (path-element->label (car paths)) menu
                  (lambda (evt item)
                    (reset)
                    (on-choose-directory (apply build-path (reverse paths)))))
@@ -217,7 +217,7 @@
                                  label
                                  (string-append (substring label 0 c) "...")))
            (define-values (tw th _1 _2)
-             (send (get-dc) get-text-extent candidate small-control-font))
+             (send (get-dc) get-text-extent candidate font))
            (cond
              [(tw . <= . width-to-use) (set! to-draw-message candidate)]
              [else
@@ -232,6 +232,20 @@
     (stretchable-width #f)
     (stretchable-height #f)
     (send (get-dc) set-smoothing 'smoothed)))
+
+;; path-element->label : string -> label-string?
+;; doubles each `&`, as a single one marks a shortcut, and
+;; shortens the result to the 200 characters that a label can have
+(define (path-element->label str)
+  (define (quote-amps str) (regexp-replace* #rx"&" str "\\&\\&"))
+  (define all (quote-amps str))
+  (if (<= (string-length all) 200)
+      all
+      (let loop ([n (min 197 (string-length str))])
+        (define candidate (string-append (quote-amps (substring str 0 n)) "..."))
+        (if (<= (string-length candidate) 200)
+            candidate
+            (loop (- n 1))))))
 
 (define (offset-color color offset-one)
   (make-object color%

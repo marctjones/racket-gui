@@ -195,7 +195,8 @@
                  [height (list-ref data 2)]
                  [px (list-ref data 3)]
                  [py (list-ref data 4)])
-             (argb->cache-image-snip (make-argb argb-vec width height) px py))]))
+             (argb->cache-image-snip (make-argb argb-vec width height) px py))]
+          [else (make-null-cache-image-snip)]))
       (super-new)))
 
   (define snip-class (new cache-image-snip-class%))
@@ -223,12 +224,12 @@
     (new cache-image-snip%
          (width size)
          (height size)
-         (draw-proc draw)
+         (dc-proc draw)
          (px (/ size 2))
          (py (/ size 2))
          (argb-proc 
           (lambda (argb dx dy)
-            (overlay-bitmap argb size size dx dy bm bm)))))
+            (overlay-bitmap argb dx dy bm bm)))))
   
   ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
   ;;

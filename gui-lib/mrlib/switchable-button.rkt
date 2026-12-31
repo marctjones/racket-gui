@@ -50,12 +50,19 @@
 
     (inherit stretchable-width stretchable-height
              min-width min-height
-             get-client-size get-dc
+             get-client-size get-dc refresh
              get-top-level-window)
     (super-new)
-    (let-values ([(tw th _1 _2) (send (get-dc) get-text-extent label small-control-font)])
-      (min-width (floor (inexact->exact (+ tw 4))))
-      (min-height (floor (inexact->exact (+ th 4)))))))
+    (define/private (update-min-sizes)
+      (let-values ([(tw th _1 _2) (send (get-dc) get-text-extent label small-control-font)])
+        (min-width (floor (inexact->exact (+ tw 4))))
+        (min-height (floor (inexact->exact (+ th 4))))))
+    (update-min-sizes)
+
+    (define/override (set-label l)
+      (set! label l)
+      (update-min-sizes)
+      (refresh))))
 
 (define switchable-button%
   (class canvas%
@@ -70,6 +77,8 @@
     (define/public (get-button-label) label)
     (define/override (set-label l)
       (set! label l)
+      (when float-message
+        (send float-message set-label (or l "")))
       (update-sizes)
       (refresh))
 
@@ -123,7 +132,7 @@
         (set! down? #f)
         (update-float #f)
         (refresh))
-      (super on-superwindow-show active?))
+      (super on-superwindow-activate active?))
 
     (define/override (on-event evt)
       (cond
@@ -166,6 +175,7 @@
       (void))
 
     (define float-window #f)
+    (define float-message #f) ; the yellow-message% in `float-window`
     (inherit get-width get-height)
     (define timer (new timer%
                        [just-once? #t]
@@ -197,7 +207,8 @@
                                           [style '(no-caption no-resize-border float)]
                                           [stretchable-width #f]
                                           [stretchable-height #f]))
-                  (new yellow-message% [parent float-window] [label (or label "")]))
+                  (set! float-message
+                        (new yellow-message% [parent float-window] [label (or label "")])))
 
                 (send float-window reflow-container)
 
