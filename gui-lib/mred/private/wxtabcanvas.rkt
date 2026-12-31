@@ -50,7 +50,7 @@
     
     ;; (or/c #f (integer-in 0 (hash-count items)))
     ;; the currently selected tab
-    (define selection #f)
+    (define selection (if (null? choices) #f 0))
     (define/private (set-the-selection s)
       (unless (equal? selection s)
         (set! selection s)
@@ -84,6 +84,13 @@
         (refresh)))
     (define/private (delete-item n)
       (set! items (delete-item/hash items n))
+      ;; When the selected tab is deleted, the one after it is selected
+      (when selection
+        (set! selection
+              (cond
+                [(zero? (number-of-items)) #f]
+                [(n . < . selection) (sub1 selection)]
+                [else (min selection (sub1 (number-of-items)))])))
       (show-or-hide-scroll-thumb)
       (update-mouse-over-drawing-state)
       (set-clicked-in #f #f #f #f)
@@ -92,7 +99,12 @@
     (define/private (reorder-items! former-indices)
       (set! items (for/hash ([old (in-list former-indices)]
                              [i (in-naturals)])
-                    (values i (hash-ref items old)))))
+                    (values i (hash-ref items old))))
+      (set! selection
+            (for/first ([old (in-list former-indices)]
+                        [i (in-naturals)]
+                        #:when (equal? old selection))
+              i)))
 
     ;; (or/c #f natural?)
     ;; if #f there are no scroll thumbs,
@@ -192,6 +204,7 @@
     
     (define/public (append choice)
       (set-item (number-of-items) choice)
+      (unless selection (set-the-selection 0))
       (refresh))
     (define/public (delete n)
       (unless (< n (number-of-items))
@@ -204,6 +217,7 @@
     (define/public (get-selection) selection)
     (define/public (set new-choices)
       (set-items new-choices)
+      (set-the-selection (if (null? new-choices) #f 0))
       (refresh))
     (define/public (set-label n label) (set-item n label))
     (define/public (set-selection n) (set-the-selection n))
