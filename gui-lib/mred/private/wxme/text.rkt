@@ -2850,6 +2850,8 @@
                (let ([s (make-string 1024)])
                  (let loop ([saved-cr? #f])
                    (let ([len (read-string! s f)])
+                     (when (and (eof-object? len) saved-cr?)
+                       (insert 1 (string #\newline) #t))
                      (unless (eof-object? len)
                        (let* ([s1 (if (= len (string-length s))
                                       s
