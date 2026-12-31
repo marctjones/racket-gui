@@ -40,20 +40,34 @@
                                end text start last 0))))
       (let ([end (if (eq? end 'end) (send text last-position) end)]
             [snip (send text find-snip start 'after-or-none)])
+        ;; Checks for only string snips from `snip` to the position `to`:
+        (define (only-text? snip to)
+          (or (not snip)
+              (let loop ([snip snip] [pos (send text get-snip-position snip)])
+                (or (not snip)
+                    (pos . >= . to)
+                    (and (is-a? snip wx:string-snip%)
+                         (loop (send snip next) (+ pos (send snip get-count))))))))
+        (define chunk-size 4096)
+        (define read-all? (or expect-to-read-all?
+                              ((- end start) . < . chunk-size)))
         ;; If the region is small enough, and if the editor contains
         ;; only string snips, then it's probably better to move
-        ;; all of the text into a string port:
-        (if (or (not snip)
-                (and (is-a? snip wx:string-snip%)
-                     (let ([s (send text find-next-non-string-snip snip)])
-                       (or (not s)
-                           ((send text get-snip-position s) . >= . end)))))
-            (if (or expect-to-read-all?
-                    ((- end start) . < . 4096))
+        ;; all of the text into a string port. For a large region,
+        ;; check only the part that is read first, because the reader may
+        ;; stop early; a colorer does that after each change to the text.
+        (if (only-text? snip (if read-all? end (min end (+ start chunk-size))))
+            (if read-all?
                 ;; It's all text, and it's short enough: just read it into a string
                 (open-input-string (send text get-text start end) port-name)
-                ;; It's all text, so the reading process is simple:
-                (let ([start start])
+                ;; It starts with text, so the reading process is simple:
+                (let ([start start]
+                      [rest-port #f]) ; set on reaching something else than text
+                  (define (unlock)
+                    (when lock-while-reading?
+                      (set! lock-while-reading? #f)
+                      (send text lock #f)
+                      (send text end-edit-sequence)))
                   (when lock-while-reading?
                     (send text begin-edit-sequence)
                     (send text lock #t))
@@ -61,28 +75,25 @@
                     (make-input-port/read-to-peek
                      port-name
                      (lambda (s)
-                       (let ([v (read-bytes-avail!* s pipe-r)])
-                         (if (eq? v 0)
-                             (let ([n (min 4096 (- end start))])
-                               (if (zero? n)
-                                   (begin
-                                     (close-output-port pipe-w)
-                                     (when lock-while-reading?
-                                       (set! lock-while-reading? #f)
-                                       (send text lock #f)
-                                       (send text end-edit-sequence))
-                                     eof)
-                                   (begin
-                                     (write-string (send text get-text start (+ start n)) pipe-w)
-                                     (set! start (+ start n))
-                                     (let ([ans (read-bytes-avail!* s pipe-r)])
-                                       (when lock-while-reading?
-                                         (when (eof-object? ans)
-                                           (set! lock-while-reading? #f)
-                                           (send text lock #f)
-                                           (send text edit-edit-sequence)))
-                                       ans))))
-                             v)))
+                       (let loop ([v (read-bytes-avail!* s pipe-r)])
+                         (define n (min chunk-size (- end start)))
+                         (cond
+                           [(or (not (eq? v 0)) (zero? (bytes-length s))) v]
+                           [rest-port
+                            (let ([v (read-bytes-avail! s rest-port)])
+                              (when (eof-object? v) (unlock))
+                              v)]
+                           [(zero? n)
+                            (close-output-port pipe-w)
+                            (unlock)
+                            eof]
+                           [(only-text? (send text find-snip start 'after-or-none) (+ start n))
+                            (write-string (send text get-text start (+ start n)) pipe-w)
+                            (set! start (+ start n))
+                            (loop (read-bytes-avail!* s pipe-r))]
+                           [else
+                            (set! rest-port (open-input-text-editor text start end snip-filter port-name))
+                            (loop 0)])))
                      (lambda (s skip general-peek)
                        (let ([v (peek-bytes-avail!* s skip #f pipe-r)])
                          (if (eq? v 0)
