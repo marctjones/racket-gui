@@ -104,7 +104,7 @@
       (define/augment (after-load-file success?)
         (inner (void) after-load-file success?)
         (set! loading-file? #f)
-        (reset-entire-overview))
+        (when enabled? (reset-entire-overview)))
 
       (define/augment (after-max-width-paragraph-change)
         (when enabled?
@@ -212,7 +212,7 @@
           (queue-callback
            (λ ()
              (set! style-has-changed-callback-pending? #f)
-             (reset-entire-overview))
+             (when enabled? (reset-entire-overview)))
            #f))
         (super style-has-changed s))
 
