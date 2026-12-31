@@ -18,7 +18,6 @@
 (define (widen/highten-unicode-ascii-art-box t orig-pos widen?)
   (define start-pos (scan-for-start-pos t orig-pos))
   (when start-pos 
-    (send t begin-edit-sequence)
     (define-values (start-x start-y) (pos->xy t orig-pos))
     (define start-major (if widen? start-x start-y))
     (define min-minor #f)
@@ -34,18 +33,25 @@
            (set! max-minor minor))
          (set! min-minor (min minor min-minor))
          (set! max-minor (max minor max-minor)))))
+    (send t begin-edit-sequence)
     (cond
+      [(not min-minor)
+       ;; no part of the box is in the caret's column (or row),
+       ;; e.g. when the caret is just after the right edge
+       (void)]
       [widen?
        (define to-adjust 0)
        (for ([minor (in-range max-minor (- min-minor 1) -1)])
          (define-values (pos char) (xy->pos t start-major minor))
-         (when (< pos start-pos)
-           (set! to-adjust (+ to-adjust 1)))
-         (send t insert
-               (cond
-                 [(member char lt-chars) #\═]
-                 [else #\space])
-               pos pos))
+         ;; pos is #f when the line ends before this column
+         (when pos
+           (when (< pos start-pos)
+             (set! to-adjust (+ to-adjust 1)))
+           (send t insert
+                 (cond
+                   [(member char lt-chars) #\═]
+                   [else #\space])
+                 pos pos)))
        (send t set-position (+ orig-pos to-adjust 1) (+ orig-pos to-adjust 1))]
       [else
        (define-values (min-pos _1) (xy->pos t min-minor start-major))
