@@ -70,7 +70,9 @@
           (file->string log-file)))
 
 (define (run-test tree tests name)
-  (define-values (ok? out) (run tree #:seconds test-seconds (build-path tests (string-append name ".rkt"))))
+  (define-values (ok? out) (run tree #:seconds test-seconds "-l" "racket/base" "-e"
+                                     (format "(let* ([f (string->path ~s)]) (dynamic-require f #f) (for ([s (quote (main test))]) (define t (list (quote submod) f s)) (when (module-declared? t #t) (dynamic-require t #f))))"
+                                             (path->string (build-path tests (string-append name ".rkt"))))))
   (define passed? (and ok? (not (regexp-match? #rx"FAILURE|ERROR" out))))
   (values passed? out))
 
