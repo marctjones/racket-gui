@@ -737,7 +737,7 @@
                                                                 (NSSize-height (NSRect-size f)))
                                                              2)
                                                    (NSPoint-y (NSRect-origin w)))
-                                                (NSPoint-x (NSRect-origin f))))
+                                                (NSPoint-y (NSRect-origin f))))
                                            (NSRect-size f))
                display: #:type _BOOL #t)))
 
