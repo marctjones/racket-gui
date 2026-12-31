@@ -176,7 +176,7 @@
         [(on?)
          (as-entry
           (lambda ()
-            (set! do-auto-resize? (and #t))
+            (set! do-auto-resize? (and on? #t))
             (when on?
               (do-auto-resize))))]))
     (public (auto-resize-parm auto-resize))
