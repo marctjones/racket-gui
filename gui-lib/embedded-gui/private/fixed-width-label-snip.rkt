@@ -5,9 +5,23 @@
    mzlib/list
    mred)
   
-  (provide fixed-width-label-snip)
+  (provide fixed-width-label-snip
+           ;; for loading saved snips
+           snip-class)
+  
+  ;; classes : hash[(listof string) -o> class]
+  ;; all snips with the same labels have the same class,
+  ;; including those that are read from a stream
+  (define classes (make-hash-table 'equal))
   
   (define (fixed-width-label-snip labels)
+    (hash-table-get classes labels
+                    (lambda ()
+                      (let ([label-snip% (make-label-snip% labels)])
+                        (hash-table-put! classes labels label-snip%)
+                        label-snip%))))
+  
+  (define (make-label-snip% labels)
     (define label-snip%
       (class snip%
         (inherit set-snipclass)
@@ -84,33 +98,59 @@
                     x 
                     y)))))
         
-        ;(define/override (copy)
-        ;  (super copy))
+        (inherit get-style)
+        (define/override (copy)
+          (let ([s (new label-snip%
+                        (label label)
+                        (with-border? with-border?)
+                        (left-margin left-margin)
+                        (right-margin right-margin)
+                        (top-margin top-margin)
+                        (bottom-margin bottom-margin)
+                        (left-inset left-inset)
+                        (top-inset top-inset)
+                        (right-inset right-inset)
+                        (bottom-inset bottom-inset))])
+            (send s set-style (get-style))
+            s))
         
         (define/override (resize w h) #f)
         
         ;; write ((is-a?/c editor-stream-out%) . -> . void?)
         ;; write the snip out to the stream
         (define/override (write f)
-          (send f put label))
+          (define (put-string s)
+            (send f put (string->bytes/utf-8 s)))
+          (put-string label)
+          (send f put (length labels))
+          (for-each put-string labels))
         
         (super-new)
-        (set-snipclass (new label-snip-class%))))
-    
-    (define label-snip-class%
-      (class snip-class%
-        ;; read ((is-a?/c editor-stream-in%) . -> . snip%)
-        ;; read a snip from the stream
-        (define/override (read f)
-          (new label-snip% (label (send f get-string))))
-        (super-new)))
-    
-    (let ([lsc (new label-snip-class%)])
-      (send lsc set-classname "...")
-      (send lsc set-version 1)
-      (send (get-the-snip-class-list) add lsc))
+        (set-snipclass snip-class)))
     
     label-snip%)
+  
+  (define label-snip-class%
+    (class snip-class%
+      ;; read ((is-a?/c editor-stream-in%) . -> . snip%)
+      ;; read a snip from the stream
+      (define/override (read f)
+        (define (get-string)
+          (bytes->string/utf-8 (send f get-bytes) #\?))
+        (let* ([label (get-string)]
+               [labels (let loop ([n (send f get-exact)])
+                         (if (zero? n)
+                             '()
+                             (let ([l (get-string)])
+                               (cons l (loop (sub1 n))))))])
+          (new (fixed-width-label-snip labels) (label label))))
+      (super-new)))
+  
+  (define snip-class (new label-snip-class%))
+  (send snip-class set-classname
+        (format "~s" '(lib "fixed-width-label-snip.rkt" "embedded-gui" "private")))
+  (send snip-class set-version 1)
+  (send (get-the-snip-class-list) add snip-class)
 
   ;;;;;;;;;;
   ;; tests
