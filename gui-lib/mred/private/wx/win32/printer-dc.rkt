@@ -66,6 +66,7 @@
    [fwType _DWORD]))
 
 (define PD_RETURNDC #x00000100)
+(define PD_USEDEVMODECOPIESANDCOLLATE #x00040000)
 
 (define PSD_INTHOUSANDTHSOFINCHES         #x00000004)
 (define PSD_INHUNDREDTHSOFMILLIMETERS     #x00000008)
@@ -190,7 +191,10 @@
 						       (send parent-frame get-hwnd)))
                        (set-PRINTDLG-hDevMode! p (PAGESETUPDLG-hDevMode page-setup))
                        (set-PRINTDLG-hDevNames! p (PAGESETUPDLG-hDevNames page-setup))
-                       (set-PRINTDLG-Flags! p (bitwise-ior PD_RETURNDC))
+                       (set-PRINTDLG-Flags! p (bitwise-ior PD_RETURNDC
+                                                           ;; Let the driver make the copies; without
+                                                           ;; this flag, that would be our job:
+                                                           PD_USEDEVMODECOPIESANDCOLLATE))
                        (set-PRINTDLG-nFromPage! p 1)
                        (set-PRINTDLG-nToPage! p (length pages))
                        (set-PRINTDLG-nMinPage! p 1)
