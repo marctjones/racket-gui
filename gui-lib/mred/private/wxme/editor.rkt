@@ -835,16 +835,18 @@
   (def/public (undo)
     (when (and (not undomode?)
                (not redomode?))
-      (set! undomode? #t)
-      (perform-undos #f)
-      (set! undomode? #f)))
+      (dynamic-wind
+       (lambda () (set! undomode? #t))
+       (lambda () (perform-undos #f))
+       (lambda () (set! undomode? #f)))))
 
   (def/public (redo)
     (when (and (not undomode?)
                (not redomode?))
-      (set! redomode? #t)
-      (perform-undos #t)
-      (set! redomode? #f)))
+      (dynamic-wind
+       (lambda () (set! redomode? #t))
+       (lambda () (perform-undos #t))
+       (lambda () (set! redomode? #f)))))
 
   (define/private (do-clear-undos changes start end size)
     (let loop ([i start])
@@ -948,20 +950,28 @@
   (def/public (locations-computed?) #f)
 
   (define/private (perform-undos redos?)
-    (let ([id #f] [parity #f])
+    (let ([id #f] [parity #f] [finished? #f])
       (let-values ([(start end size c) (get-undos redos?)])
         (begin-edit-sequence)
-        (let loop ([end end])
-          (unless (= start end)
-            (let ([end (modulo (+ end -1 size) size)])
-              (let ([rec (vector-ref c end)])
-                (vector-set! c end #f)
-                (put-undos-back redos? start end size c)
-                (when emacs-style-undo?
-                  (set! id (send rec get-id))
-                  (set! parity (send rec get-parity)))
-                (when (send rec undo this)
-                  (loop end))))))
+        (dynamic-wind
+         void
+         (lambda ()
+           (let loop ([end end])
+             (unless (= start end)
+               (let ([end (modulo (+ end -1 size) size)])
+                 (let ([rec (vector-ref c end)])
+                   (vector-set! c end #f)
+                   (put-undos-back redos? start end size c)
+                   (when emacs-style-undo?
+                     (set! id (send rec get-id))
+                     (set! parity (send rec get-parity)))
+                   (when (send rec undo this)
+                     (loop end))))))
+           (set! finished? #t))
+         (lambda ()
+           ;; in case of an escape, such as by an exception from
+           ;; a procedure given to `add-undo'
+           (unless finished? (end-edit-sequence))))
         (end-edit-sequence)
         (when (and emacs-style-undo?
                    (not redos?))

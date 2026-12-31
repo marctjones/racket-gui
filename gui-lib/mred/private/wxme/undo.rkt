@@ -207,7 +207,7 @@
         (send editor no-selected))
       
       (for-each (lambda (s)
-                  (send editor change-style (cdr s) (cdr s))
+                  (send editor change-style (cdr s) (car s))
                   (unless cont?
                     (send editor add-selected (car s))))
                 (reverse changes))
