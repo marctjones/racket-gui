@@ -760,7 +760,10 @@
        (dispatch which (lambda (adj)
                          (as-scroll-change
                           (lambda ()
-                            (gtk_adjustment_set_upper adj (+ v (gtk_adjustment_get_page_size adj))))))))
+                            (gtk_adjustment_set_upper adj (+ v (gtk_adjustment_get_page_size adj)))
+                            ;; GTK doesn't move the position into the new range
+                            (when (> (gtk_adjustment_get_value adj) v)
+                              (gtk_adjustment_set_value adj v)))))))
      (define/public (set-scroll-pos which v)
        (dispatch which (lambda (adj) 
                          (as-scroll-change
