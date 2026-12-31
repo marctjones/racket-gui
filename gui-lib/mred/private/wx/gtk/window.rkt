@@ -462,6 +462,10 @@
        wx
        (if (or (= type GDK_2BUTTON_PRESS)
                (= type GDK_3BUTTON_PRESS)
+               ;; `mouse-event%` has no other buttons, such as "back"
+               (and (not motion?)
+                    (not crossing?)
+                    (not (<= 1 (GdkEventButton-button event) 3)))
                (and (or (= type GDK_ENTER_NOTIFY)
                         (= type GDK_LEAVE_NOTIFY))
                     (send wx skip-enter-leave-events)))
