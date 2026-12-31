@@ -250,25 +250,19 @@ the state transitions / contracts are:
 ;; check-callbacks : pref-state sym val -> void
 (define (check-callbacks pref-state p value)
   (define callbacks (preferences:layer-callbacks pref-state))
+  (for ([callback (in-list (hash-ref callbacks p '()))])
+    (define cb (pref-callback-cb callback))
+    (define proc (if (ephemeron? cb) (ephemeron-value cb) cb))
+    (when proc
+      (proc p value)))
+  ;; the callbacks may have added or removed callbacks, so start with
+  ;; the current ones to drop those that have been garbage collected
   (define new-callbacks
-    (let loop ([callbacks (hash-ref callbacks p '())])
-      (cond
-        [(null? callbacks) null]
-        [else
-         (define callback (car callbacks))
-         (define cb (pref-callback-cb callback))
-         (cond
-           [(ephemeron? cb)
-            (define v (ephemeron-value cb))
-            (cond
-              [v
-               (v p value)
-               (cons callback (loop (cdr callbacks)))]
-              [else
-               (loop (cdr callbacks))])]
-           [else
-            (cb p value)
-            (cons callback (loop (cdr callbacks)))])])))
+    (for/list ([callback (in-list (hash-ref callbacks p '()))]
+               #:when (let ([cb (pref-callback-cb callback)])
+                        (or (not (ephemeron? cb))
+                            (ephemeron-value cb))))
+      callback))
   (if (null? new-callbacks)
       (hash-remove! callbacks p)
       (hash-set! callbacks p new-callbacks)))
