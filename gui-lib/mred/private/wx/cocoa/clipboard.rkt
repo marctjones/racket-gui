@@ -103,7 +103,9 @@
       (let ([i (tell (tell NSImage alloc) 
                      initWithPasteboard: (tell NSPasteboard generalPasteboard))])
         (and i
-             (image->bitmap i))))))
+             (begin0
+               (image->bitmap i)
+               (tellv i release)))))))
 
   (define/public (set-bitmap-data bm timestamp)
     (define image (bitmap->image bm))
