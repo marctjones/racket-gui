@@ -444,7 +444,7 @@
                 (let ([n (string->immutable-string n)])
                   (set! save-choices (list-append save-choices (list n)))
                   (when external-mapping
-                    (set! external-mapping (append external-mapping (length external-mapping))))
+                    (set! external-mapping (list-append external-mapping (list (length external-mapping)))))
                   (send (get-tab-widget) append n))))]
      [get-selection (lambda () (and (pair? save-choices)
                                     (internal->external (send (get-tab-widget) get-selection))))]
@@ -460,12 +460,18 @@
                                        (if (= p i)
                                            (cdr l)
                                            (cons (car l) (loop (add1 p) (cdr l))))))
+                  (when external-mapping
+                    (let ([deleted (list-ref external-mapping i)])
+                      (set! external-mapping (for/list ([ext-i (in-list external-mapping)]
+                                                        #:unless (= ext-i deleted))
+                                               (if (> ext-i deleted) (sub1 ext-i) ext-i)))))
                   (send (get-tab-widget) delete i))))]
      [set-item-label (entry-point
                       (lambda (i s)
                         (check-item 'set-item-label i)
                         (check-label-string '(method tab-panel% set-item-label) s)
-                        (let ([s (string->immutable-string s)])
+                        (let ([s (string->immutable-string s)]
+                              [i (external->internal i)])
                           (set! save-choices (let loop ([save-choices save-choices][i i])
                                                (if (zero? i)
                                                    (cons s (cdr save-choices))
