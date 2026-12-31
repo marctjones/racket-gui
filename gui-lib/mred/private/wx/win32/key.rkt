@@ -7,7 +7,9 @@
          "../common/event.rkt")
 
 (provide
- (protect-out maybe-make-key-event
+ (protect-out GetKeyState
+              caps-lock-on?
+              maybe-make-key-event
               generates-key-event?
 	      reset-key-mapping
               key-symbol-to-menu-key
@@ -15,6 +17,8 @@
               get-event-time-stamp))
 
 (define-user32 GetKeyState (_wfun _int -> _SHORT))
+;; The lowest bit says whether a toggle key is on, as opposed to down
+(define (caps-lock-on?) (bitwise-bit-set? (GetKeyState VK_CAPITAL) 0))
 (define-user32 MapVirtualKeyW (_wfun _UINT _UINT -> _UINT))
 (define-user32 VkKeyScanW (_wfun _WCHAR -> _SHORT))
 (define-user32 ToUnicode (_wfun _UINT _UINT _pointer _pointer _int _UINT -> _int))
@@ -163,7 +167,7 @@
          [shift-down? (not (zero? (arithmetic-shift (GetKeyState VK_SHIFT) -1)))]
 	 [rshift-down? (and shift-down?
                             (not (zero? (arithmetic-shift (GetKeyState VK_RSHIFT) -1))))]
-         [caps-down? (not (zero? (arithmetic-shift (GetKeyState VK_CAPITAL) -1)))]
+         [caps-down? (caps-lock-on?)]
          [alt-down? (= (bitwise-and (HIWORD lParam) KF_ALTDOWN) KF_ALTDOWN)]
          [ralt-down? (and alt-down?
 			  (not (zero? (arithmetic-shift (GetKeyState VK_RMENU) -1))))]

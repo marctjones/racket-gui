@@ -724,10 +724,11 @@
                     [y my]
                     [shift-down (bit? flags MK_SHIFT)]
                     [control-down (bit? flags MK_CONTROL)]
-                    [meta-down #f]
+                    ;; as for key events: the Alt key is reported as Meta
+                    [meta-down (negative? (GetKeyState VK_MENU))]
                     [alt-down #f]
                     [time-stamp (get-event-time-stamp)]
-                    [caps-down #f]))])
+                    [caps-down (caps-lock-on?)]))])
         (if (eq? type 'leave)
             (let ([t (get-top-frame)])
               (send t send-child-leaves make-e)

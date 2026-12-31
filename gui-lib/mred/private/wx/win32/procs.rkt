@@ -155,10 +155,10 @@
              (append
               (maybe (if swapped? VK_RBUTTON VK_LBUTTON) 'left)
               (maybe (if swapped? VK_LBUTTON VK_RBUTTON) 'right)
-              (maybe VK_LSHIFT 'shift)
+              (maybe VK_SHIFT 'shift)
               (maybe VK_CONTROL 'control)
               (maybe VK_MENU 'alt)
-              (maybe VK_CAPITAL 'caps)))]
+              (if (caps-lock-on?) '(caps) null)))]
     [else
      ;; Since `get-current-mouse-state` doesn't have a notion of
      ;; failure, make up the obvious result:
