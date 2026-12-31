@@ -130,8 +130,8 @@
           (send e set-x (send event get-x))
           (send e set-y (send event get-y))
           (send e set-time-stamp
-                (+ (send e get-time-stamp) AUTO-DRAG-DELAY))
-          (send canvas on-event event))))
+                (+ (send event get-time-stamp) AUTO-DRAG-DELAY))
+          (send canvas on-event e))))
 
     (define/public (kill)
       (set! canvas #f)

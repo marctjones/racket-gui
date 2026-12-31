@@ -2583,8 +2583,9 @@
       (set! clickbacks
             (filter (lambda (c)
                       (if (= (clickback-start c) (clickback-end c))
-                          (when rec
-                            (send rec add-clickback c)
+                          (begin
+                            (when rec
+                              (send rec add-clickback c))
                             #f)
                           #t))
                     clickbacks))))
