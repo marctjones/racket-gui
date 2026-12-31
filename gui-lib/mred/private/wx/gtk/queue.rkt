@@ -113,13 +113,16 @@
 ;; Check for Wayland vs. X11
 
 (define-gdk gdk_display_get_default (_fun -> _GdkDisplay))
-(define-gdk gdk_display_get_name (_fun _GdkDisplay -> _string))
+(define-gdk gdk_wayland_display_get_type (_fun -> _GType)
+  ;; GDK may be compiled without Wayland; no display has this type
+  #:fail (lambda () (lambda () 0)))
+(define-gobj g_type_check_instance_is_a (_fun _GdkDisplay _GType -> _gboolean))
 
 (define wayland?
   (and gtk3?
-       (regexp-match? #rx"^wayland"
-		      (gdk_display_get_name
-		       (gdk_display_get_default)))))
+       ;; The name doesn't tell, because WAYLAND_DISPLAY can have any value
+       (g_type_check_instance_is_a (gdk_display_get_default)
+				   (gdk_wayland_display_get_type))))
 
 ;; ------------------------------------------------------------
 ;; Gtk event pump
