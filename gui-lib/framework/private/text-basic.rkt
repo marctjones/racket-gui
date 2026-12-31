@@ -286,24 +286,16 @@
         (inner (void) after-insert insert-start insert-len))
       (define/augment (after-delete delete-start delete-len)
         (define delete-end (+ delete-start delete-len))
+        ;; where a position from before the deletion is now
+        (define (adjust-position pos)
+          (cond
+            [(<= pos delete-start) pos]
+            [(<= pos delete-end) delete-start]
+            [else (- pos delete-len)]))
         (for ([r (in-queue ranges-deq)])
           (when (range-adjust-on-insert/delete? r)
-            (define rstart (range-start r))
-            (define rend (range-end r))
-            (cond
-              [(<= delete-end rstart)
-               (set-range-start! r (- rstart delete-len))
-               (set-range-end! r (- rend delete-len))]
-              [(<= delete-start rstart delete-end rend)
-               (define new-len (- rend delete-end))
-               (set-range-start! r delete-start)
-               (set-range-end! r (+ delete-start new-len))]
-              [(<= rstart delete-start delete-end rend)
-               (define new-len (- rend delete-end))
-               (set-range-start! r delete-start)
-               (set-range-end! r (- rend delete-len))]
-              [(<= rstart delete-start rend)
-               (set-range-end! r delete-end)])))
+            (set-range-start! r (adjust-position (range-start r)))
+            (set-range-end! r (adjust-position (range-end r)))))
         (inner (void) after-delete delete-start delete-len))
    
       (define/augment (on-reflow)
