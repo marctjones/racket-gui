@@ -732,7 +732,10 @@
 	    (wayland-subsurface-set-sync wl-subsurface #f)
 	    (wayland-surface-set-buffer-scale wl-surface/sub scale)
 	    (wayland-surface-commit wl-surface/sub)
-	    (wayland-surface-commit wl-surface))
+	    ;; The position takes effect when the parent surface is committed.
+	    ;; Leave that to GDK as part of a redraw, because it doesn't expect
+	    ;; other commits on its surface between its own.
+	    (gtk_widget_queue_draw widget))
 
 	  (define win (wl_egl_window_create wl-surface/sub width height))
 	  (define surface (make-win-surface win))
