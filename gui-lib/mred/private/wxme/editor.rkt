@@ -1496,7 +1496,7 @@
                         (unless sclass
                           (error 'write-snips-to-file "snip has no snipclass"))
                         (if (not (send f do-get-header-flag sclass))
-                            (begin
+                            (let ([entry-start (send f tell)])
                               (send f put (send f do-map-position sclass))
                               (let ([header-start (send f tell)])
                                 (send f put-fixed 0)
@@ -1505,12 +1505,17 @@
                                       #f
                                       (begin
                                         (send f do-set-header-flag sclass)
-                                        (let ([header-end (send f tell)])
-                                          (send f jump-to header-start)
-                                          (send f put-fixed (- header-end header-pos))
-                                          (send f jump-to header-end)
+                                        (let* ([header-end (send f tell)]
+                                               [empty? (= header-end header-pos)])
+                                          (if empty?
+                                              ;; nothing written, so leave no trace of the class
+                                              (send f jump-to entry-start)
+                                              (begin
+                                                (send f jump-to header-start)
+                                                (send f put-fixed (- header-end header-pos))
+                                                (send f jump-to header-end)))
                                           (if (send f ok?)
-                                              (loop (add1 num-headers)
+                                              (loop (if empty? num-headers (add1 num-headers))
                                                     (cdr snips))
                                               #f)))))))
                             (loop num-headers (cdr snips)))))))])
