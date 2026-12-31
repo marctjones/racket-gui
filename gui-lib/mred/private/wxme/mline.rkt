@@ -1085,7 +1085,7 @@ Debugging tools:
                    (let ([next (mline-next mline)])
                      (when next
                        (delete next root-box)
-                       (notify-delete delete)
+                       (notify-delete next)
                        (loop))))
                  #f))])
 

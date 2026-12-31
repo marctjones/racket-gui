@@ -1504,7 +1504,7 @@
             (let-boxes ([vx 0.0] [vy 0.0] [vw 0.0] [vh 0.0])
                 (when (or (eq? update-bottom-end 'display-end)
                           (eq? update-right-end 'display-end))
-                  (send s-admin get-max-view x y w h))
+                  (send s-admin get-max-view vx vy vw vh))
               (case update-bottom-end
                 [(end) (set! update-bottom (max update-bottom real-height))]
                 [(display-end) (set! update-bottom (max update-bottom vh))])
@@ -1611,6 +1611,7 @@
       (set! delayedscroll-y localy)
       (set! delayedscroll-w w)
       (set! delayedscroll-h h)
+      (set! delayedscrollbias bias)
       #f]
      [s-admin
       (let-boxes ([x 0.0]
@@ -2188,7 +2189,7 @@
                             (send dc start-page))
                             
                           (draw dc (+ (- x) hm) (+ (- y) vm)
-                                x y (+ x (if eps? w W)) (+ y (if eps? h H))
+                                x y (if eps? w W) (if eps? h H)
                                 'no-caret
                                 #f)
 
