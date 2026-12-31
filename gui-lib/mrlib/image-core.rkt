@@ -368,7 +368,10 @@ has been moved out).
     ;; this could render the image into a bitmap and then get the hash code of the bytes
     ;; cannot render the tree into a string and then get the hash code of that string
     ;;   b/c that might make equal things have the same code.
-    (define/override (equal-hash-code-of y) 42)
+    ;; so this uses only the size, rounded as in `same-width/height?`
+    (define/override (equal-hash-code-of y)
+      (y (cons (inexact->exact (round (bb-right bb)))
+               (inexact->exact (round (bb-bottom bb))))))
     (define/override (equal-secondary-hash-code-of y) 3)
 
     (define/public (get-shape) shape)
