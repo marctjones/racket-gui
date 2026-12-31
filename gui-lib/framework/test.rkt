@@ -272,7 +272,7 @@
                    [(string? b-desc)
                     (equal? (send child get-label) b-desc)]
                    [(regexp? b-desc)
-                    (and (send child get-label)
+                    (and (string? (send child get-label))
                          (regexp-match? b-desc (send child get-label)))]
                    [(procedure? b-desc)
                     (b-desc child)]))]
@@ -459,9 +459,21 @@
      (cond
        [(number? str) (send choice set-selection str)]
        [(string? str) (send choice set-string-selection str)]
+       [(regexp? str) (select-matching-item 'test:set-choice! choice str)]
        [else (error 'test:set-choice!
                     "expected a string or a number as second arg, got: ~e (other arg: ~e)"
                     str in-choice)]))))
+
+;; select-matching-item : symbol (is-a?/c list-control<%>) regexp -> void
+;; selects the first item whose string matches `rx`
+(define (select-matching-item who control rx)
+  (define index
+    (for/first ([i (in-range (send control get-number))]
+                #:when (regexp-match? rx (send control get-string i)))
+      i))
+  (unless index
+    (error who "no item matches ~e in ~e" rx control))
+  (send control set-selection index))
 
 (define (set-list-box! in-lb str)
   (control-action
@@ -472,6 +484,7 @@
      (cond
        [(number? str) (send lb set-selection str)]
        [(string? str) (send lb set-string-selection str)]
+       [(regexp? str) (select-matching-item 'test:set-list-box! lb str)]
        [else (error 'test:set-list-box!
                     "expected a string or a number as second arg, got: ~e (other arg: ~e)"
                     str in-lb)]))))
@@ -609,7 +622,7 @@
                              #\A #\B #\C #\D #\E #\F #\G #\H #\I #\J #\K #\L #\M 
                              #\N #\O #\P #\Q #\R #\S #\T #\U #\V #\W #\X #\Y #\Z)])
     (λ (key)
-      (memq shifted-keys shifted-keys))))
+      (memq key shifted-keys))))
 
 ;;
 ;; MENU ITEMS 
@@ -898,9 +911,12 @@
   (test:top-level-focus-window-has?
    (λ (c)
      (and (is-a? c button%)
-          (if (string? str)
-              (string=? (send c get-label) str)
-              (regexp-match str (send c get-label)))
+          (let ([label (send c get-label)])
+            ;; the label can also be a bitmap
+            (and (string? label)
+                 (if (string? str)
+                     (string=? label str)
+                     (regexp-match? str label))))
           (send c is-enabled?)
           (send c is-shown?)))))
 
@@ -962,7 +978,7 @@
  
  (proc-doc/names
   test:set-choice!
-  (-> (or/c string? regexp? (is-a?/c choice%)) (or/c string? regexp? (and/c number? exact? integer? positive?))
+  (-> (or/c string? regexp? (is-a?/c choice%)) (or/c string? regexp? exact-nonnegative-integer?)
       void?)
   (choice str)
   @{Selects @racket[choice]'s item @racket[str]. If @racket[choice] is a string,
