@@ -175,7 +175,8 @@
           columns column-order)
 
     (inherit set-size set-control-font
-             get-client-size)
+             get-client-size
+             is-shown?)
 
     (define num-columns (length columns))
     (define single-column? (and (= 1 num-columns)
@@ -330,9 +331,11 @@
     (define/public (set-string i str [col 0])
       (atomically
        (if single-column?
-           (begin
+           (let ([selected? (selected? i)])
              (SendMessageW/str hwnd LB_INSERTSTRING i str)
-             (SendMessageW hwnd LB_DELETESTRING (add1 i) 0))
+             (SendMessageW hwnd LB_DELETESTRING (add1 i) 0)
+             (when selected?
+               (select i #t)))
            (let ([lv (make-lvitem 0
                                   0
                                   col
@@ -397,7 +400,8 @@
                                                    LVCF_WIDTH)
                                       label)])
          (set-LVCOLUMN-cx! col-desc 
-                           (SendMessageW/str hwnd LVM_GETSTRINGWIDTHW 0 label))
+                           (+ (SendMessageW/str hwnd LVM_GETSTRINGWIDTHW 0 label)
+                              COLUMN-PADDING))
          (SendMessageW/ptr hwnd LVM_INSERTCOLUMNW num-columns col-desc)
          (free-lvcolumn col-desc))
        (set! num-columns (add1 num-columns))))
@@ -460,7 +464,8 @@
                 (free-lvitem lv))))))
        (set! data (map (lambda (s) (box #f)) choices))
        (set! num (length choices))
-       (ShowWindow hwnd SW_SHOW)))
+       (when (is-shown?)
+         (ShowWindow hwnd SW_SHOW))))
 
     (public [append* append])
     (define (append* s [v #f])
