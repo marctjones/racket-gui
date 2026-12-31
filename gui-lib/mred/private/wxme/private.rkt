@@ -56,6 +56,10 @@
   do-end-print
   do-has-print-page?)
 
+;; editor-canvas% and its admin
+(define-local-member-name
+  update-cursor-now)
+
 ;; text%
 (define-local-member-name
   get-s-line-spacing
