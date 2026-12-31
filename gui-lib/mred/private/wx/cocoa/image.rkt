@@ -46,6 +46,8 @@
                                     _int ; intent
                                     -> _CGImageRef))
 
+(define-appserv CGImageRelease (_fun _CGImageRef -> _void))
+
 (define-appserv CGContextDrawImage (_fun _CGContextRef _CGRect _CGImageRef -> _void))
 
 (define free-it
@@ -92,7 +94,7 @@
         (send mask get-argb-pixels 0 0 w h str #t)))
     (atomically
      (let ([rgba (malloc (* w h 4) 'raw)])
-       (memcpy rgba str (sub1 (* w h 4)))
+       (memcpy rgba str (* w h 4))
        (let* ([cs (CGColorSpaceCreateDeviceRGB)]
               [provider (CGDataProviderCreateWithData #f rgba (* w h 4) free-it)]
               [image (CGImageCreate w
@@ -125,6 +127,7 @@
             (tell #:type _CGContextRef (tell NSGraphicsContext currentContext) graphicsPort)
             (make-NSRect (make-NSPoint 0 0) size)
             image)
+           (CGImageRelease image) ; also frees `rgba`, through `provider`
            (tellv i unlockFocus)
            (tellv i setSize: #:type _NSSize (make-NSSize iw ih))
            i))))))
