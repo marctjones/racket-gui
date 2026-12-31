@@ -998,7 +998,7 @@
            (let-values ([(topx botx)
                          (if (botx . < . topx)
                              ;; when the end position is to the left of the start position 
-                             (values 0 (+ total-width padding-t padding-b))
+                             (values 0 (+ total-width padding-l padding-r))
                              (values topx botx))])
              (scroll-editor-to topx topy (- botx topx) (- boty topy) refresh? bias)))]))))
 
@@ -2714,7 +2714,7 @@
       (set! padding-r (exact->inexact r))
       (set! padding-b (exact->inexact b))
       (unless (= 0.0 max-width)
-        (set! max-line-width (max (- max-width padding-t padding-r)
+        (set! max-line-width (max (- max-width padding-l padding-r)
                                   ZERO-LINE-WIDTH)))
       (set! flow-invalid? #t)
       (set! graphic-maybe-invalid? #t)
@@ -2752,7 +2752,7 @@
             (set! max-width w)
             (set! max-line-width (if (= w 0.0)
                                      0.0
-                                     (max (- w padding-t padding-r)
+                                     (max (- w padding-l padding-r)
                                           ZERO-LINE-WIDTH)))
             (set! flow-invalid? #t)
             (set! graphic-maybe-invalid? #t)
@@ -4922,7 +4922,8 @@
 
   (define/public (check-flow maxw dc Y startp start)
     ;; this method is called with write-locked and flow-locked already #t
-    (let ([p startp]
+    (let ([maxw (+ maxw padding-l)] ;; since the width below starts with the padding
+          [p startp]
           [checking-underflow? #f] ;; start by ensuring no overflow
           [checking-underflow-at-next? #f]
           [no-change-if-end-of-snip? #t] ;; because an immediate overflow can't be helped
@@ -5069,7 +5070,7 @@
               (loop (mline-next line)))))
         
         (let ([-changed?
-               (let ([w (- max-width padding-l padding-t CURSOR-WIDTH)])
+               (let ([w (- max-width padding-l padding-r CURSOR-WIDTH)])
                  (if (w . > . 0)
                      (let ([wl? write-locked?]
                            [fl? flow-locked?])
