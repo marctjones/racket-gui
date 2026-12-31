@@ -68,6 +68,7 @@
     (send closed-es set-inset 0 0 0 0)
     (send closed-es use-style-background #t)
 
+    (define arrow-snip #f)
     (let ([outer-t (get-editor)])
       (define (toggle-callback now-open?)
         (unless (eq? now-open? open?)
@@ -81,8 +82,9 @@
         (send sl new-named-style
               "framework:default-color"
               (send sl basic-style)))
+      (set! arrow-snip (new arrow-toggle-snip% [callback toggle-callback]))
       (send* outer-t
-        [insert (new arrow-toggle-snip% [callback toggle-callback])]
+        [insert arrow-snip]
         [change-style default-color 0 (send outer-t last-position)]
         [change-style top-aligned 0 (send outer-t last-position)]
         ;; Can't base-align; messes up with 'replace layout
@@ -98,6 +100,8 @@
       (let ([v (and v #t)])
         (unless (eq? open? v)
           (set! open? v)
+          ;; the arrow's callback does nothing, as `open?` already is `v`
+          (send arrow-snip set-toggle-state v)
           (refresh-contents))))
 
     ;; if layout is 'replace, editor contains

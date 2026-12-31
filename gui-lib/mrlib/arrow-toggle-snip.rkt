@@ -75,7 +75,7 @@
     (set-flags (cons 'handles-events (get-flags)))
 
     (define/override (copy)
-      (new arrow-toggle-snip% (callback callback) (open? state) (size size)))
+      (new arrow-toggle-snip% (callback callback) (open? (get-toggle-state)) (size size)))
 
     (define/override (draw dc x y left top right bottom dx dy draw-caret)
       (define dark?
@@ -105,7 +105,8 @@
       ;; Restore
       (send* dc
         [set-brush old-brush]
-        [set-pen old-pen]))
+        [set-pen old-pen]
+        [set-smoothing old-smoothing]))
 
     (define/override (get-extent dc x y [w #f] [h #f] [descent #f] [space #f] [lspace #f] [rspace #f])
       (define-values (size dy) (get-target-size* dc))
@@ -169,9 +170,10 @@
       (unless (eq? state new-state)
         (define old-toggled? (get-toggle-state))
         (set! state new-state)
-        (let ([admin (get-admin)])
-          (when admin
-            (define-values (size dy) (get-target-size* (send admin get-dc)))
+        (let* ([admin (get-admin)]
+               [dc (and admin (send admin get-dc))]) ; #f when it isn't displayed
+          (when dc
+            (define-values (size dy) (get-target-size* dc))
             (send admin needs-update this 0 0 size (+ size dy))))
         (define new-toggled? (get-toggle-state))
         (unless (equal? new-toggled? old-toggled?)
