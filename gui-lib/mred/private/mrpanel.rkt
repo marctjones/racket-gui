@@ -370,7 +370,7 @@
                                            init-font)
                                        (lambda (index) (on-close-request index))
                                        (lambda () (on-new-request))
-                                       (lambda (new-positions) (on-reorder new-positions))
+                                       (lambda (new-positions) (do-on-choice-reorder new-positions))
                                        this this
                                        wx
                                        -1 -1
