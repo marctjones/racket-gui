@@ -1,0 +1,16 @@
+#lang racket/base
+;; Measures the change for issue 408.
+(require racket/class racket/gui/base framework racket/string racket/port)
+(define (ms f) (define t (current-inexact-monotonic-milliseconds)) (f) (- (current-inexact-monotonic-milliseconds) t))
+(define (drain) (when (yield) (drain)))
+(define (median l) (list-ref (sort l <) (quotient (length l) 2)))
+(for ([n '(1000 20000)])
+  (define t (new racket:text%))
+  (send t insert (string-append* (for/list ([i n]) "(define (f x) (+ x 1)) ; hi\n")))
+  (send t freeze-colorer) (send t thaw-colorer) (drain)
+  (define (key p) (median (for/list ([i 25]) (ms (lambda () (send t insert "a" p) (drain))))))
+  (printf "~a lines: key near the top\t~a\tms\n" n (key 9))
+  (printf "~a lines: key near the end\t~a\tms\n" n (key (- (send t last-position) 10)))
+  (printf "~a lines: read all\t~a\tms\n" n (median (for/list ([i 7]) (ms (lambda () (port->string (open-input-text-editor t)))))))
+  (send t insert (make-object image-snip% (make-object bitmap% 4 4)) (quotient (send t last-position) 2)) (drain)
+  (printf "~a lines, image in the middle: read all\t~a\tms\n" n (median (for/list ([i 7]) (ms (lambda () (let ([in (open-input-text-editor t)]) (let loop () (unless (eof-object? (read-char-or-special in)) (loop))))))))))
