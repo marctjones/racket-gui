@@ -261,13 +261,13 @@
              (and (equal? t data-format)
                   (let ([e (send c get-client-eventspace)])
                     (if (eq? (current-eventspace) e)
-                        (send client get-data t)
+                        (send client get-data o)
                         (let ([s #f]
                               [done (make-semaphore)])
                           (parameterize ([current-eventspace e])
                             (queue-callback
                              (lambda ()
-                               (set! s (send client get-data t))
+                               (set! s (send client get-data o))
                                (semaphore-post done))))
                           (sync/timeout 0.1 done)
                           s))))))))
