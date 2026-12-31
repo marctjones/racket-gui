@@ -667,11 +667,19 @@
 	    [can-do-edit-operation? (lambda (x [r? #t]) #f)]
 	    [do-edit-operation (lambda (x [r? #t] [time 0]) (void))])
 	  (public* ;; ---- local to this module! ----
-	    [ensure-not-selected (lambda (i)
-				   (when (eq? i selected)
-				     (set! selected #f))
-				   (when (eq? i selected-item)
-				     (set! selected-item #f)))])
+            ;; deselects the selected item if it is `i` or inside `i`
+            [ensure-not-selected
+             (lambda (i)
+               (when selected
+                 (let loop ([snip selected])
+                   (cond
+                     [(not snip) (void)]
+                     [(eq? (send snip get-item) i)
+                      (send selected show-select #f)
+                      (set! selected #f)
+                      (set! selected-item #f)]
+                     [else
+                      (loop (send (send snip get-parent) get-parent-snip))]))))])
           (override*
             [on-char
              (lambda (e)
