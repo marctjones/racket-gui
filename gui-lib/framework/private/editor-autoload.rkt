@@ -212,8 +212,12 @@
           [(vector path (? filesystem-change-evt? evt))
            (monitor-a-file this path evt (current-eventspace))]
           [(vector path #f)
-           ;; event creation failed or the preference is turned off
-           (void)])
+           ;; event creation failed or the preference is turned off;
+           ;; if the file didn't exist before the save, try again
+           (when (preferences:get 'framework:autoload)
+             (define evt (filesystem-change-evt path (λ () #f)))
+             (when evt
+               (monitor-a-file this path evt (current-eventspace))))])
         (set! on/after-communication-channel #f)))
     
     (define/override (set-filename filename [temporary? #f])
