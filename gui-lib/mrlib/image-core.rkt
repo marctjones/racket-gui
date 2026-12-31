@@ -1171,7 +1171,9 @@ has been moved out).
     [else
      (render-cn-or-simple-shape shape dc dx dy)]))
 
-(define last-cropped-points (make-parameter #f))
+;; the points of the innermost crop that is being drawn and the
+;; offset they are drawn at, i.e. (list points dx dy), or #f
+(define last-crop (make-parameter #f))
 
 (define (render-cn-or-simple-shape shape dc dx dy)
   (cond
@@ -1184,8 +1186,9 @@ has been moved out).
      (render-simple-shape shape dc dx dy)]))
 
 (define (render-cropped-shape points inner-shape continue dc dx dy)
+  (define this-crop (list points dx dy))
   (cond
-    [(equal? points (last-cropped-points))
+    [(equal? this-crop (last-crop))
      (continue inner-shape)]
     [else
      (let ([old-region (send dc get-clipping-region)]
@@ -1194,7 +1197,7 @@ has been moved out).
        (send new-region set-path path dx dy)
        (when old-region (send new-region intersect old-region))
        (send dc set-clipping-region new-region)
-       (parameterize ([last-cropped-points points])
+       (parameterize ([last-crop this-crop])
          (continue inner-shape))
        (send dc set-clipping-region old-region))]))
 
