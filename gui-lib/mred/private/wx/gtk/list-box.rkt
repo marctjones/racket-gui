@@ -249,6 +249,17 @@
 
   (define callback cb)
   (define ignore-click? #f)
+  ;; GTK reports a change of the selection also when the program causes it
+  (define-syntax-rule (without-callback body ...)
+    (atomically
+     (let ([old ignore-click?])
+       (set! ignore-click? #t)
+       (begin0
+         (let () body ...)
+         (set! ignore-click? old)))))
+  (define/private (select-all is)
+    (for ([i (in-list is)])
+      (select i #t #t)))
   (define/private (do-queue-changed type)
     ;; Called from event-handling thread
     (unless ignore-click?
@@ -400,6 +411,7 @@
         (gtk_tree_path_free p)))))
 
   (define/public (select i [on? #t] [extend? #t])
+    (define old ignore-click?)
     (atomically
      (set! ignore-click? #t)
      (let ([p (gtk_tree_path_new_from_indices i -1)])
@@ -410,7 +422,7 @@
              (gtk_tree_selection_select_path selection p))
            (gtk_tree_selection_unselect_path selection p))
        (gtk_tree_path_free p))
-     (set! ignore-click? #f)))
+     (set! ignore-click? old)))
 
   (define/public (set-selection i)
     (select i #t #f))
@@ -418,13 +430,15 @@
   (define/public (delete i)
     (set! itemss (append (take itemss i) (drop itemss (add1 i))))
     (set! data (append (take data i) (drop data (add1 i))))
-    (gtk_list_store_remove store (get-iter i))
+    (without-callback
+     (gtk_list_store_remove store (get-iter i)))
     (void))
 
   (define/public (clear)
     (set! itemss null)
     (set! data null)
-    (gtk_list_store_clear store))
+    (without-callback
+     (gtk_list_store_clear store)))
 
   (public [append* append])
   (define (append* s [v #f])
@@ -440,13 +454,15 @@
      (set! ignore-click? #f)))
 
   (define/public (append-column label)
+    (define selected (get-selections))
     (let ([col (add1 (length empty-columns))])
       (set! store (make-store (add1 col)))
       (set! empty-columns (cons "" empty-columns))
       (set! itemss
             (for/list ([items (in-list itemss)])
               (append items (list ""))))
-      (gtk_tree_view_set_model client-gtk store)
+      (without-callback
+       (gtk_tree_view_set_model client-gtk store))
       (let ([renderer (gtk_cell_renderer_text_new)])
         (gtk_tree_view_column_new_with_attributes
          label
@@ -459,6 +475,7 @@
         (set! column-gtks (append column-gtks (list column-gtk)))
         (gtk_tree_view_append_column client-gtk column-gtk)
         (reset-content)
+        (select-all selected)
         (column-finish column-gtk))))
 
   (define/public (delete-column i)
@@ -466,6 +483,7 @@
       (cond
        [(zero? i) (cdr l)]
        [else (cons (car l) (remove-nth (cdr l) (sub1 i)))]))
+    (define selected (get-selections))
     (set! empty-columns (cdr empty-columns))
     (set! itemss
           (for/list ([items (in-list itemss)])
@@ -481,7 +499,9 @@
                                              "text"
                                              pos
                                              #f)))
-    (gtk_list_store_clear store)
-    (reset-content))
+    (without-callback
+     (gtk_list_store_clear store)
+     (reset-content)
+     (select-all selected)))
 
   (atomically (reset-content)))
