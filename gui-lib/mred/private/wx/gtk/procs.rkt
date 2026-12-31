@@ -116,7 +116,7 @@
 	    (and f
 		 (begin0
 		  (cond
-		   [(regexp-match #rx"^(.*) ([0-9]+)$" (cast f _pointer _string))
+		   [(regexp-match #rx"^(.*) ([0-9]+(?:[.][0-9]*)?)$" (cast f _pointer _string))
 		    => (lambda (m) (proc (cdr m)))]
 		   [else #f])
 		  (g_free f))))))
