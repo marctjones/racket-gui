@@ -121,11 +121,7 @@
            (add-parent parent dark-pen light-pen dark-brush light-brush #f #f dx dy #f)]
           [(parent dark-pen light-pen dark-brush light-brush dark-text light-text dx dy label)
            (unless (memf (lambda (parent-link) (object=? (link-snip parent-link) parent)) parent-links)
-             (define admin (get-admin))
-             (when admin
-               (define ed (send admin get-editor))
-               (when (is-a? ed graph-pasteboard<%>)
-                 (send ed invalidate-edge-cache)))
+             (invalidate-enclosing-edge-cache)
              (set! parent-links 
                    (cons (make-link parent
                                     (or dark-pen default-dark-pen)
@@ -138,8 +134,15 @@
                                     dy
                                     label)
                          parent-links)))]))
+      (define/private (invalidate-enclosing-edge-cache)
+        (define admin (get-admin))
+        (when admin
+          (define ed (send admin get-editor))
+          (when (is-a? ed graph-pasteboard<%>)
+            (send ed invalidate-edge-cache))))
       (define/public (remove-parent parent) 
         (when (memf (lambda (parent-link) (object=? (link-snip parent-link) parent)) parent-links)
+          (invalidate-enclosing-edge-cache)
           (set! parent-links
                 (remove
                  parent
@@ -153,6 +156,7 @@
                       => car]
                      [else #f])])
           (when parent-link
+            (invalidate-enclosing-edge-cache)
             (set-link-label! parent-link label))))
       
       (define/public (has-self-loop?)
@@ -208,6 +212,7 @@
       
       (define/public (set-edge-label-font f)
         (set! edge-label-font f)
+        (invalidate-edge-cache)
         (invalidate-bitmap-cache))
       (define/public (get-edge-label-font) edge-label-font)
       
@@ -223,9 +228,11 @@
                     (unbox xb) (unbox yb) (unbox wb) (unbox hb))))))
       (define/public (set-draw-arrow-heads? x)
         (set! draw-arrow-heads? x)
+        (invalidate-edge-cache)
         (refresh*))
       (define/public (set-flip-labels? x)
         (set! flip-labels? x)
+        (invalidate-edge-cache)
         (refresh*))
       
       (define arrowhead-angle-width (* 1/4 pi))
@@ -235,7 +242,8 @@
       (define/public (set-arrowhead-params angle-width long-side short-side)
         (set! arrowhead-angle-width angle-width)
         (set! arrowhead-short-side short-side)
-        (set! arrowhead-long-side long-side))
+        (set! arrowhead-long-side long-side)
+        (invalidate-edge-cache))
       (define/public (get-arrowhead-params)
         (values arrowhead-angle-width
                 arrowhead-long-side
@@ -264,7 +272,7 @@
       
       (define/augment (after-interactive-move evt)
         (invalidate-selected-snips)
-        (inner (void) on-interactive-move evt))
+        (inner (void) after-interactive-move evt))
       
       (define/override (interactive-adjust-move snip x y)
         (let ([dc (get-dc)])
