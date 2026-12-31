@@ -28,7 +28,7 @@ jobs:
           fetch-depth: 0
       - name: Libraries that Racket takes from the system (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -y -q xvfb libgtk-3-0t64 libjpeg62 libjpeg-turbo8 fonts-dejavu-core
+        run: sudo apt-get update -q && sudo apt-get install -y -q xvfb libgtk-3-0t64 weston libegl1 libgl1-mesa-dri libjpeg62 libjpeg-turbo8 fonts-dejavu-core
       - name: Racket 9.4
         run: |
           cd "$RUNNER_TEMP"

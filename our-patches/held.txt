@@ -1,0 +1,15 @@
+patch/329-autoload-watcher
+patch/330-autosave-toc
+patch/331-recovered-name
+patch/332-highlight-after-delete
+patch/333-move-to-selection
+patch/335-autoload-save-methods
+patch/337-load-file-prompt
+patch/344-stopped-colorer
+patch/348-stuck-edit-sequence
+patch/364-splash-exception
+patch/367-nested-crop
+patch/368-same-bitmap
+patch/372-terminal-utf-8
+patch/375-saved-syntax
+patch/377-embedded-gui
