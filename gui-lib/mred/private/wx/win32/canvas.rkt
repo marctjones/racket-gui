@@ -508,7 +508,14 @@
        (let ([i (GetScrollInfo canvas-hwnd dir)])
          (let* ([part (LOWORD param)]
                 [forced-pos (and (= part SB_THUMBPOSITION)
-                                 (HIWORD param))]
+                                 ;; The message has only the low 16 bits of the position.
+                                 ;; While the user drags, `nTrackPos` has all of it; a
+                                 ;; message from another program can have a different one.
+                                 (let ([low (bitwise-and (HIWORD param) #xFFFF)]
+                                       [track-pos (SCROLLINFO-nTrackPos i)])
+                                   (if (= low (bitwise-and track-pos #xFFFF))
+                                       track-pos
+                                       low)))]
                 [new-pos
                  (cond
                    [forced-pos forced-pos]
