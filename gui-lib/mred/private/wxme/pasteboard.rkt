@@ -1799,13 +1799,18 @@
     (do-copy time extend?)
     (end-copy-buffer))
 
+  ;; While pasting, the snip that was first before; pasted snips go in front of it
+  (define paste-before #f)
+
   (define/private (do-generic-paste cb time)
     (unless (or s-user-locked?
                 (positive? write-locked))
       (let-values ([(start) snips]
                    [(cx cy) (get-center)])
 
+        (set! paste-before start)
         (do-buffer-paste cb time #f)
+        (set! paste-before #f)
         
         (if (and s-admin
                  (not (object-or-false=? snips start)))
@@ -1860,7 +1865,7 @@
     (generic-paste #t time))
 
   (define/override (insert-paste-snip snip data)
-    (insert snip snip)
+    (insert snip paste-before)
     (set-snip-data snip data))
 
   (define/override (insert-paste-string str)
@@ -1978,7 +1983,7 @@
         (read-snips-from-file f overwritestyle?)))
 
   (define/override (do-read-insert snip)
-    (insert snip #f)
+    (insert snip paste-before)
     #t)
 
   (def/override (set-filename [(make-or-false path-string?) name][any? [temp? #f]])
