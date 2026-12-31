@@ -140,8 +140,12 @@
                               (find-parent/editor this)
                               '(stop ok))
                              #f)])
-            (load-file input-filename fmt show-errors?)
-            #t))))
+            ;; no filename means that the user canceled the dialog
+            (cond
+              [filename
+               (load-file filename fmt show-errors?)
+               #t]
+              [else #f])))))
 
     (define/public (revert/gui-error)
       (define b (box #f))
