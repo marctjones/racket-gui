@@ -71,11 +71,11 @@
             -1)))
 
   (define/public (do-get-header-flag sclass)
-    (or (ormap (lambda (scl)
-                 (and (object=? (snip-class-link-c scl) sclass)
-                      (snip-class-link-header-flag scl)))
-               sl)
-        0))
+    (ormap (lambda (scl)
+             (and (object=? (snip-class-link-c scl) sclass)
+                  ;; the flag starts out as 0
+                  (eq? #t (snip-class-link-header-flag scl))))
+           sl))
 
   (define/public (do-set-header-flag sclass)
     (ormap (lambda (scl)
