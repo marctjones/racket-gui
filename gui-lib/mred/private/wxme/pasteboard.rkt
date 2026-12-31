@@ -1871,7 +1871,7 @@
       (insert-paste-snip snip #f)))
   
   (def/override (kill [exact-integer? [time 0]])
-    (cut time))
+    (cut #f time))
 
   (define/override (own-x-selection on? update? force?)
     (do-own-x-selection on? force?))
