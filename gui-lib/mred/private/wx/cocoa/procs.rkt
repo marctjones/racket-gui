@@ -284,7 +284,8 @@
     (if (zero? (bitwise-and v mask))
         null
         (list sym)))
-  (define h (let ([f (tell #:type _NSRect (tell NSScreen mainScreen) frame)])
+  (define h (let ([f (tell #:type _NSRect ;; not `mainScreen`, which is the one with the active window:
+                                       (tell (tell NSScreen screens) objectAtIndex: #:type _NSUInteger 0) frame)])
               (NSSize-height (NSRect-size f))))
   (values (make-object point% 
                        (->long (NSPoint-x posn))

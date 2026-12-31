@@ -139,12 +139,10 @@
   (if (version-10.7-or-later?)
       (let ([r (atomically
                 (with-autorelease
-                 (let ([s (if (zero? num)
-                              (tell NSScreen mainScreen)
-                              (let ([screens (tell NSScreen screens)])
-                                (if (num . < . (tell #:type _NSUInteger screens count))
-                                    (tell screens objectAtIndex: #:type _NSUInteger num)
-                                    #f)))])
+                 (let ([s (let ([screens (tell NSScreen screens)])
+                            (if (num . < . (tell #:type _NSUInteger screens count))
+                                (tell screens objectAtIndex: #:type _NSUInteger num)
+                                #f))])
                    (and s
                         (tell #:type _CGFloat s backingScaleFactor)))))])
         (cond
