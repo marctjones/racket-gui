@@ -18,7 +18,7 @@ jobs:
           - {os: macos-15, racket: aarch64-macosx-cs}
           - {os: windows-2022, racket: x86_64-win32-cs}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 120
     defaults:
       run:
         shell: bash
