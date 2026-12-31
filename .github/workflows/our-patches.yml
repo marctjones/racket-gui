@@ -1,0 +1,44 @@
+# Runs our-patches/compare.rkt with the released Racket on Linux, macOS and Windows, when `all-patches` is pushed.
+name: Our patches
+on:
+  push:
+    branches: [all-patches]
+permissions:
+  contents: read
+concurrency:
+  group: our-patches
+  cancel-in-progress: true
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, racket: x86_64-linux-cs}
+          - {os: macos-15, racket: aarch64-macosx-cs}
+          - {os: windows-2022, racket: x86_64-win32-cs}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Libraries that Racket takes from the system (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q xvfb libgtk-3-0t64 libjpeg62 libjpeg-turbo8 fonts-dejavu-core
+      - name: Racket 9.4
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o racket.tgz https://download.racket-lang.org/releases/9.4/installers/racket-minimal-9.4-${{ matrix.racket }}.tgz
+          tar xzf racket.tgz
+          if [ "$RUNNER_OS" = Windows ]; then cygpath -w "$PWD/racket" >> "$GITHUB_PATH"; else echo "$PWD/racket/bin" >> "$GITHUB_PATH"; fi
+      - name: Packages
+        run: racket -l- raco pkg install --batch --auto --no-docs --scope installation gui-lib rackunit-lib compiler-lib
+      - name: Compare
+        run: |
+          set -o pipefail
+          if [ "$RUNNER_OS" = Linux ]; then with_display="xvfb-run -a"; else with_display=; fi
+          $with_display racket our-patches/compare.rkt --rounds 0 --control-rounds 9 | tee -a "$GITHUB_STEP_SUMMARY"
