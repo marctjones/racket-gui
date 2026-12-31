@@ -36,7 +36,13 @@ jobs:
           tar xzf racket.tgz
           if [ "$RUNNER_OS" = Windows ]; then cygpath -w "$PWD/racket" >> "$GITHUB_PATH"; else echo "$PWD/racket/bin" >> "$GITHUB_PATH"; fi
       - name: Packages
-        run: racket -l- raco pkg install --batch --auto --no-docs --scope installation gui-lib rackunit-lib compiler-lib
+        # Again after a failed download; packages that are there are skipped
+        run: |
+          for i in 1 2 3; do
+            racket -l- raco pkg install --batch --auto --no-docs --skip-installed --scope installation gui-lib rackunit-lib compiler-lib && exit 0
+            sleep 20
+          done
+          exit 1
       - name: Compare
         run: |
           set -o pipefail
