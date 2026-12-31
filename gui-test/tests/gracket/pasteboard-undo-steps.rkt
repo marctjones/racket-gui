@@ -1,0 +1,70 @@
+#lang racket/gui
+(require rackunit)
+
+;; Check that each change to a pasteboard is its own step for undo, and that
+;; the changes in an edit sequence are one step
+
+(define (snips pb)
+  (let loop ([s (send pb find-first-snip)])
+    (if s (cons s (loop (send s next))) '())))
+(define (count pb) (length (snips pb)))
+
+(define (location pb snip)
+  (define x (box 0))
+  (define y (box 0))
+  (send pb get-snip-location snip x y)
+  (list (unbox x) (unbox y)))
+
+(define (make-pasteboard)
+  (define pb (new pasteboard%))
+  (send pb set-max-undo-history 'forever)
+  pb)
+(define (make-snip) (make-object string-snip% "x"))
+
+;; Insertions
+(let ([pb (make-pasteboard)])
+  (for ([i 4])
+    (send pb insert (make-snip) (* i 20) 0))
+  (for ([n '(3 2 1 0)])
+    (send pb undo)
+    (check-equal? (count pb) n "undo of an insertion"))
+  (for ([n '(1 2 3 4)])
+    (send pb redo)
+    (check-equal? (count pb) n "redo of an insertion")))
+
+;; A move, a resize and a deletion after insertions
+(let ([pb (make-pasteboard)])
+  (define a (make-snip))
+  (define b (make-snip))
+  (send pb insert a 0 0)
+  (send pb insert b 20 0)
+  (send pb move-to a 5 6)
+  (send pb move-to b 50 60)
+  (send pb delete a)
+  (send pb delete b)
+  (check-equal? (count pb) 0)
+  (send pb undo)
+  (check-equal? (snips pb) (list b) "undo of a deletion")
+  (send pb undo)
+  (check-equal? (count pb) 2 "undo of a deletion")
+  (send pb undo)
+  (check-equal? (location pb b) '(20.0 0.0) "undo of a move")
+  (check-equal? (location pb a) '(5.0 6.0) "undo of a move")
+  (send pb undo)
+  (check-equal? (location pb a) '(0.0 0.0) "undo of a move")
+  (check-equal? (count pb) 2))
+
+;; An edit sequence is one step
+(let ([pb (make-pasteboard)])
+  (define a (make-snip))
+  (send pb insert a 0 0)
+  (send pb begin-edit-sequence)
+  (send pb insert (make-snip) 20 0)
+  (send pb insert (make-snip) 40 0)
+  (send pb move-to a 5 6)
+  (send pb end-edit-sequence)
+  (send pb undo)
+  (check-equal? (snips pb) (list a) "undo of an edit sequence")
+  (check-equal? (location pb a) '(0.0 0.0))
+  (send pb undo)
+  (check-equal? (count pb) 0))
