@@ -418,7 +418,12 @@ on top's background stays in the wrong mode.
                   lo4n)
             (list (λ (x) (add/mult-get (send x get-foreground-mult)))
                   (λ (x v) (add/mult-set (send x get-foreground-mult) v))
-                  lo4n))))
+                  lo4n)
+
+            ;; not present in preferences saved by older versions:
+            (list (λ (x) (send x get-smoothing-on))
+                  (λ (x v) (send x set-smoothing-on v))
+                  (λ (x) (memq x '(base default partly-smoothed smoothed unsmoothed)))))))
   
   (define (marshall-style-delta style)
     (map (λ (fs) ((car fs) style)) style-delta-get/set))

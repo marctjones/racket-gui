@@ -40,7 +40,7 @@
             (erase-underscores))))
       (define/public (erase-underscores)
         (set! dont-save #t)
-        (set-label (get-plain-label))
+        (set-label (regexp-replace* #rx"&" (get-plain-label) "\\&\\&"))
         (set! dont-save #f))
       (define/public (restore-underscores)
         (unless (eq? saved-label 'not-yet-saved-label)

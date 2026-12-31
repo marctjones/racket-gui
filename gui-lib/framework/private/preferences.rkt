@@ -109,9 +109,9 @@ the state transitions / contracts are:
          (define mb-ans
            (case the-mode
              [(file-lock) 
-              (define-values (checked? res)
+              (define-values (res checked?)
                 (if put-pref-retry-result
-                    (values #t 'ok)
+                    (values 'ok #t)
                     (message+check-box
                      (string-constant error-saving-preferences-title)
                      (format (string-constant prefs-file-locked-nothing-doing)
@@ -304,7 +304,7 @@ the state transitions / contracts are:
                 (send tab-panel append (ppanel-name ppanel))
                 (cond
                   [(ppanel-leaf? ppanel)
-                   (hash-set! labels->panel-visibility-thunk (cons (ppanel-name ppanel) parents) thunk)
+                   (hash-set! labels->panel-visibility-thunk (reverse (cons (ppanel-name ppanel) parents)) thunk)
                    ((ppanel-leaf-maker ppanel) single-panel)]
                   [(ppanel-interior? ppanel)
                    (define-values (tab-panel next-single-panel) (make-tab/single-panel single-panel #t))

@@ -38,10 +38,17 @@
 
 ;; quote-literal-label: string -> string
 (define (quote-literal-label a-str #:quote-amp? [quote-amp? #t])
-  (define quoted (if quote-amp?
-                     (regexp-replace* #rx"(&)" a-str "\\1\\1")
-                     a-str))
-  (trim-string quoted maximum-string-label-length))
+  (define (quote-amps str)
+    (if quote-amp?
+        (regexp-replace* #rx"(&)" str "\\1\\1")
+        str))
+  ;; trim before doubling the `&`s, so that a doubled one isn't cut in two
+  (let loop ([size maximum-string-label-length])
+    (define quoted (quote-amps (trim-string a-str size)))
+    (define too-many (- (string-length quoted) maximum-string-label-length))
+    (if (positive? too-many)
+        (loop (- size (max 1 (quotient too-many 2))))
+        quoted)))
 
 ;; selected-text-color : color
 (define selected-text-color (send the-color-database find-color "black"))
@@ -244,7 +251,7 @@
           [(is-menu-key? #\d)
            (set! key-closed 'continue)
            (show #f)]
-          [(is-menu-key? #\s)
+          [(and can-save-now? (is-menu-key? #\s))
            (set! key-closed 'save)
            (show #f)]
           [(is-menu-key? #\c)
@@ -257,7 +264,7 @@
     (message-box/custom 
      (string-constant warning)
      (format (string-constant file-is-not-saved) filename)
-     (string-constant save)
+     (and can-save-now? (string-constant save))
      (and cancel? (string-constant cancel))
      action-anyway
      parent
@@ -429,7 +436,7 @@
  (proc-doc/names
   gui-utils:show-busy-cursor
   (->* ((-> any/c))
-       (integer?)
+       ((>=/c 0))
        any/c)
   ((thunk)
    ((delay (gui-utils:cursor-delay))))
@@ -470,9 +477,9 @@
  (proc-doc/names
   gui-utils:local-busy-cursor
   (->*
-   ((is-a?/c window<%>)
+   ((or/c #f (is-a?/c window<%>))
     (-> any/c))
-   (integer?)
+   ((>=/c 0))
    any/c)
   ((window thunk)
    ((delay (gui-utils:cursor-delay))))
