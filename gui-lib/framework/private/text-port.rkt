@@ -748,11 +748,16 @@
                  (handle-evt
                   (alarm-evt (+ last-flush msec-timeout))
                   (λ (_)
-                    (define-values (viable-bytes remaining-queue flush-keep-trying?)
-                      (split-queue converter text-to-insert))
-                    ;; we always queue the work here since the
-                    ;; always event means no one waits for the callback
-                    (queue-insertion viable-bytes always-evt clear-counter)
+                    (define remaining-queue
+                      (let loop ([q text-to-insert])
+                        (define-values (viable-bytes next-remaining-queue flush-keep-trying?)
+                          (split-queue converter q))
+                        ;; we always queue the work here since the
+                        ;; always event means no one waits for the callback
+                        (queue-insertion viable-bytes always-evt clear-counter)
+                        (if flush-keep-trying?
+                            (loop next-remaining-queue)
+                            next-remaining-queue)))
                     (loop remaining-queue (current-inexact-milliseconds) clear-counter))))
              (handle-evt
               flush-chan/diy
