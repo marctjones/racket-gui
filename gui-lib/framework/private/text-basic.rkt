@@ -531,7 +531,7 @@
                delete find-snip 
                get-style-list change-style
                position-line line-start-position
-               get-filename get-end-position)
+               get-filename last-position)
 
       (define/override (blink-caret)
         (unless (preferences:get 'framework:caret-blink-disable?)
@@ -613,7 +613,7 @@
         (define move-to-self? (object=? this dest-edit))
         (unless (or (= start end) (and move-to-self? (<= start dest-position end)))
           (let loop ([current-start start]
-                     [current-end (min end (get-end-position))]
+                     [current-end (min end (last-position))]
                      [current-dest dest-position])
             (split-snip current-start)
             (split-snip current-end)
