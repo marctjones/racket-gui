@@ -36,6 +36,7 @@
 
 (define DIB_RGB_COLORS      0)
 (define SRCCOPY             #x00CC0020)
+(define BI_RGB              0)
 (define BI_BITFIELDS        3)
 
 (define-cstruct _BITMAPINFOHEADER
@@ -135,18 +136,21 @@
                          (cond
                           [(equal? t-id CF_UNICODETEXT)
                            ;; convert UTF-8 to UTF-16:
-			   (define cvt (bytes-open-converter "platform-UTF-8-permissive"
-							     "platform-UTF-16"))
-			   (define-values (bstr used status)
-			     (bytes-convert cvt d))
-			   ;; add explcit nul terminator
-			   (bytes-append bstr #"\0\0")]
+			   (and d
+				(let ()
+				  (define cvt (bytes-open-converter "platform-UTF-8-permissive"
+								    "platform-UTF-16"))
+				  (define-values (bstr used status)
+				    (bytes-convert cvt d))
+				  (bytes-close-converter cvt)
+				  ;; add explcit nul terminator
+				  (bytes-append bstr #"\0\0")))]
                           [else
                            ;; no conversion:
                            d])))]
            [all-handles (for/list ([d (in-list all-data)])
 			  (and d
-			       (let ([h (GlobalAlloc GHND (bytes-length d))])
+			       (let ([h (GlobalAlloc GHND (max 1 (bytes-length d)))])
 				 (let ([p (GlobalLock h)])
 				   (memcpy p d (bytes-length d)))
 				 (GlobalUnlock h)
@@ -172,17 +176,17 @@
                  (RegisterClipboardFormatW format))])
       (atomically
        (and (OpenClipboard clipboard-owner-hwnd)
-            (let ([d (GetClipboardData t)])
-              (begin0
-               (and d
-                    (let ([hsize (GlobalSize d)]
-                          [p (GlobalLock d)])
-                      (begin0
-                       (if as-text?
-                           (cast p _pointer _string/utf-16)
-                           (scheme_make_sized_byte_string p hsize 1))
-                       (GlobalUnlock d))))
-               (CloseClipboard)))))))
+            (with-close-clipboard
+              (lambda ()
+                (let ([d (GetClipboardData t)])
+                  (and d
+                       (let ([hsize (GlobalSize d)]
+                             [p (GlobalLock d)])
+                         (begin0
+                          (if as-text?
+                              (utf-16-data->string p hsize)
+                              (scheme_make_sized_byte_string p hsize 1))
+                          (GlobalUnlock d)))))))))))
 
   (define/public (get-text-data)
     (or (get-data "TEXT" #t) ""))
@@ -190,9 +194,7 @@
   (define/public (get-bitmap-data)
     (atomically
      (and (OpenClipboard clipboard-owner-hwnd)
-          (begin0
-           (get-bitmap-from-clipboard)
-           (CloseClipboard)))))
+          (with-close-clipboard get-bitmap-from-clipboard))))
 
   (define/public (set-bitmap-data bm timestamp)
     (define h (bitmap->hbitmap bm))
@@ -207,61 +209,104 @@
   (super-new))
 
 
+;; While the clipboard is open, no other program can use it, so close it
+;; even after an error
+(define (with-close-clipboard thunk)
+  (dynamic-wind void thunk (lambda () (CloseClipboard) (void))))
+
+;; Another program may have left out the nul terminator
+(define (utf-16-data->string p size)
+  (define copy (malloc (+ size 4) 'atomic-interior))
+  (memset copy 0 (+ size 4))
+  (memcpy copy p size)
+  (cast copy _pointer _string/utf-16))
+
+;; Checks that an image from another program is as large as its header says.
+;; The result is the offset of the pixels in the data, or #f.
+(define (check-dib bmi size)
+  (define header-size (ctype-sizeof _BITMAPINFOHEADER))
+  (and (size . >= . header-size)
+       (let* ([w (BITMAPINFOHEADER-biWidth bmi)]
+              [h (abs (BITMAPINFOHEADER-biHeight bmi))]
+              [compression (BITMAPINFOHEADER-biCompression bmi)]
+              [offset (+ (BITMAPINFOHEADER-biSize bmi)
+                         (PaletteSize bmi))]
+              [pixels-size (if (or (= compression BI_RGB)
+                                   (= compression BI_BITFIELDS))
+                               ;; each line takes a multiple of 4 bytes
+                               (* h 4 (quotient (+ 31 (* w (BITMAPINFOHEADER-biBitCount bmi))) 32))
+                               (BITMAPINFOHEADER-biSizeImage bmi))])
+         (and ((BITMAPINFOHEADER-biSize bmi) . >= . header-size)
+              (positive? w)
+              (positive? h)
+              (positive? pixels-size)
+              ;; The three color masks follow the header, but a header
+              ;; that is large enough has them inside, and then only some
+              ;; programs repeat them after it
+              (for/or ([masks-size (cond
+                                     [(not (= compression BI_BITFIELDS)) '(0)]
+                                     [((BITMAPINFOHEADER-biSize bmi) . >= . (+ header-size 12)) '(12 0)]
+                                     [else '(12)])])
+                (and ((+ offset masks-size pixels-size) . <= . size)
+                     (+ offset masks-size)))))))
+
+;; Calls `proc` with the header of an image, the offset of its pixels, its
+;; width, its height, and whether its first line is at the top; the result
+;; is #f if there's no such image or if its size is wrong
+(define (call-with-dib format proc)
+  (define bits (GetClipboardData format))
+  (and bits
+       (let* ([size (GlobalSize bits)]
+              [bmi (cast (GlobalLock bits) _pointer _BITMAPINFOHEADER-pointer)])
+         (dynamic-wind
+          void
+          (lambda ()
+            (let ([offset (check-dib bmi size)])
+              (and offset
+                   (proc bmi
+                         offset
+                         (BITMAPINFOHEADER-biWidth bmi)
+                         (abs (BITMAPINFOHEADER-biHeight bmi))
+                         (negative? (BITMAPINFOHEADER-biHeight bmi))))))
+          (lambda () (GlobalUnlock bits) (void))))))
+
 (define (get-bitmap-from-clipboard)
   ;; atomic mode
   (cond
-   [(let ([bits (GetClipboardData CF_DIBV5)])
-      (and bits
-        (let* ([bmi (cast (GlobalLock bits) _pointer _BITMAPINFOHEADER-pointer)]
-	       [bits/pp (BITMAPINFOHEADER-biBitCount bmi)]) 
-	  (if (= bits/pp 32) 
-	      (list bits bmi)
-	      (begin (GlobalUnlock bits) #f)))))
-    => (lambda (bits/bmi)
-         (define-values (bits bmi) (apply values bits/bmi))
-         (let ([w (BITMAPINFOHEADER-biWidth bmi)]
-               [h (BITMAPINFOHEADER-biHeight bmi)]
-               [psize (PaletteSize bmi)])
-           (define dib (make-bytes (* 4 w h)))
-           (memcpy dib
-                   (ptr-add bmi (+ (BITMAPINFOHEADER-biSize bmi) psize
-                                   (if (= (BITMAPINFOHEADER-biCompression bmi) BI_BITFIELDS)
-                                       12
-                                       0)))
-                   (* 4 w h))
-           (GlobalUnlock bits)
-           (dib-argb->bitmap dib w h)))]
+   [(call-with-dib
+     CF_DIBV5
+     (lambda (bmi offset w h top-down?)
+       (and (= (BITMAPINFOHEADER-biBitCount bmi) 32)
+            (or (= (BITMAPINFOHEADER-biCompression bmi) BI_RGB)
+                (= (BITMAPINFOHEADER-biCompression bmi) BI_BITFIELDS))
+            (let ([dib (make-bytes (* 4 w h))])
+              (memcpy dib (ptr-add bmi offset) (* 4 w h))
+              (dib-argb->bitmap dib w h #:top-down? top-down?)))))
+    => values]
    ;; I think we should be able to use CF_BITMAP always, but
    ;; it doesn't work right under Windows XP with a particular 
    ;; image created by copying in Firefox. So, we do things the
    ;; hard way.
-   [(GetClipboardData CF_DIB)
-    => (lambda (bits)
-         (let ([bmi (cast (GlobalLock bits) _pointer _BITMAPINFOHEADER-pointer)])
-           (let ([w (BITMAPINFOHEADER-biWidth bmi)]
-                 [h (BITMAPINFOHEADER-biHeight bmi)]
-                 [bits/pp (BITMAPINFOHEADER-biBitCount bmi)])
-             (let* ([screen-hdc (GetDC #f)]
-                    [hdc (CreateCompatibleDC screen-hdc)]
-                    [hbitmap (if (= bits/pp 1)
-                                 (CreateBitmap w h 1 1 #f)
-                                 (CreateCompatibleBitmap screen-hdc w h))]
-                    [old-hbitmap (SelectObject hdc hbitmap)]
-                    [psize (PaletteSize bmi)])
-               (ReleaseDC #f screen-hdc)
-               (StretchDIBits hdc 0 0 w h
-                              0 0 w h
-                              (ptr-add bmi (+ (BITMAPINFOHEADER-biSize bmi) psize
-					      (if (= (BITMAPINFOHEADER-biCompression bmi) BI_BITFIELDS)
-						  12
-						  0)))
-                              bmi DIB_RGB_COLORS SRCCOPY)
-               (SelectObject hdc old-hbitmap)
-               (GlobalUnlock bits)
-               (DeleteDC hdc)
-               (begin0
-                (hbitmap->bitmap hbitmap)
-                (DeleteObject hbitmap))))))]
+   [(call-with-dib
+     CF_DIB
+     (lambda (bmi offset w h top-down?)
+       (let* ([screen-hdc (GetDC #f)]
+              [hdc (CreateCompatibleDC screen-hdc)]
+              [hbitmap (if (= (BITMAPINFOHEADER-biBitCount bmi) 1)
+                           (CreateBitmap w h 1 1 #f)
+                           (CreateCompatibleBitmap screen-hdc w h))]
+              [old-hbitmap (SelectObject hdc hbitmap)])
+         (ReleaseDC #f screen-hdc)
+         (StretchDIBits hdc 0 0 w h
+                        0 0 w h
+                        (ptr-add bmi offset)
+                        bmi DIB_RGB_COLORS SRCCOPY)
+         (SelectObject hdc old-hbitmap)
+         (DeleteDC hdc)
+         (begin0
+          (hbitmap->bitmap hbitmap)
+          (DeleteObject hbitmap)))))
+    => values]
    [(GetClipboardData CF_BITMAP)
     => (lambda (hbitmap)
          (hbitmap->bitmap hbitmap))]

@@ -82,12 +82,12 @@
       (DeleteDC hdc)
       hbitmap)))
 
-(define (dib-argb->bitmap dib w h)
+(define (dib-argb->bitmap dib w h #:top-down? [top-down? #f])
   (define data (make-bytes (bytes-length dib)))
-  ; dib has reverse order of lines and argb
+  ; dib has reverse order of argb and, unless it's top-down, of lines
   (for ([x (in-range h)])
     (define line (* x w 4))
-    (define orig-line (* (- h x 1) w 4))
+    (define orig-line (* (if top-down? x (- h x 1)) w 4))
     (for ([y (in-range w)])
       (define d (+ line (* y 4)))
       (define orig-d (+ orig-line (* y 4)))
@@ -133,6 +133,7 @@
         (cairo_set_source cr p)
         (cairo_pattern_destroy p))
       (cairo_destroy cr)
+      (cairo_surface_destroy s)
       (SelectObject hdc old-hbitmap)
       (DeleteDC hdc)
       bm)))
