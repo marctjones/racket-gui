@@ -2177,7 +2177,7 @@
                     searching-direction
                     (if (eq? 'forward searching-direction)
                         0
-                        (send searching-edit last-position))
+                        (send top-searching-edit last-position))
                     'eof #t
                     (get-case-sensitive-search?)
                     #f

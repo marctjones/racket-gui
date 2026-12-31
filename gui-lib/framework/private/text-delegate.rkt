@@ -47,7 +47,7 @@
   (define 1-pixel-string-snip%
     (class string-snip%
       (init-rest args)
-      (inherit get-text get-count set-count get-flags)
+      (inherit get-text get-count set-count get-flags get-style)
       (define/override (split position first second)
         (let* ([str (get-text 0 (get-count))]
                [new-second (make-object 1-pixel-string-snip%
@@ -59,7 +59,9 @@
       (define/override (copy)
         (let ([cpy (make-object 1-pixel-string-snip%
                      (get-text 0 (get-count)))])
-          (send cpy set-flags (get-flags))))
+          (send cpy set-flags (get-flags))
+          (send cpy set-style (get-style))
+          cpy))
       (define/override (partial-offset dc x y len)
         len)
       (define/override (get-extent dc x y wb hb db sb lb rb)
@@ -156,7 +158,7 @@
   (define 1-pixel-tab-snip%
     (class tab-snip%
       (init-rest args)
-      (inherit get-text get-count set-count get-flags)
+      (inherit get-text get-count set-count get-flags get-style)
       (define/override (split position first second)
         (let* ([str (get-text 0 (get-count))]
                [new-second (make-object 1-pixel-string-snip%
@@ -167,7 +169,10 @@
           (void)))
       (define/override (copy)
         (let ([cpy (make-object 1-pixel-tab-snip%)])
-          (send cpy set-flags (get-flags))))
+          (send cpy insert (get-text 0 (get-count)) (get-count))
+          (send cpy set-flags (get-flags))
+          (send cpy set-style (get-style))
+          cpy))
     
       (inherit get-admin)
       (define/override (get-extent dc x y wb hb db sb lb rb)
@@ -387,10 +392,23 @@
           (send delegate begin-edit-sequence)
           (send delegate lock #f)
           (split-snip start)
-          (let* ([snip (find-snip start 'after)]
-                 [style (send snip get-style)])
-            (send delegate change-style style start (+ start len)))
-          (send delegate lock #f)
+          (split-snip (+ start len))
+          ;; the changed part can have several styles; change the style of
+          ;; adjacent snips with the same one (from `run-start`) at once
+          (let loop ([snip (find-snip start 'after-or-none)]
+                     [pos start]
+                     [run-start start]
+                     [run-style #f])
+            (define style (and snip (< pos (+ start len)) (send snip get-style)))
+            (unless (eq? style run-style)
+              (when run-style
+                (send delegate change-style run-style run-start pos)))
+            (when style
+              (loop (send snip next)
+                    (+ pos (send snip get-count))
+                    (if (eq? style run-style) run-start pos)
+                    style)))
+          (send delegate lock #t)
           (send delegate end-edit-sequence))
         (inner (void) after-change-style start len))
     

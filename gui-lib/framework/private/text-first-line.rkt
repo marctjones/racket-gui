@@ -101,12 +101,11 @@
            (super on-event event)]
           [else
            (let ([y (send event get-y)]
-                 [h (get-first-line-height)]
                  [admin (get-admin)])
-             (unless admin (send admin get-view #f by #f #f #f))
+             (when admin (send admin get-view #f by #f #f #f))
              (cond
                [(and admin
-                     (< y h)
+                     (< y (get-first-line-height))
                      (not (= (unbox by) 0)))
                 (send admin scroll-to (send event get-x) 0 0 0 #t)
                 (super on-event event)]

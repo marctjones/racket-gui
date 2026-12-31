@@ -64,8 +64,11 @@
           [(member kc '(numpad-enter #\return))
            (define pos (get-start-position))
            (cond
-             [(= pos (get-end-position))
-              (heighten-unicode-ascii-art-box this pos)
+             [(and (= pos (get-end-position))
+                   (let ([before (last-position)])
+                     (heighten-unicode-ascii-art-box this pos)
+                     ;; nothing changes when `pos` isn't inside a box
+                     (not (= before (last-position)))))
               (define pos-para (position-paragraph pos))
               (define pos-para-start (paragraph-start-position pos-para))
               (define next-para-start (paragraph-start-position (+ pos-para 1)))
