@@ -29,7 +29,7 @@
                check? two-results? check-message
                return-the-dialog? dialog-mixin)
     (check-label-string who title)
-    (check-string/false who message)
+    (check-string who message)
     (when check?
       (check-label-string who check-message))
     (check-label-string-or-bitmap/false who button1)
@@ -62,8 +62,14 @@
             (parameterize ([wx:current-eventspace es])
               (wx:queue-callback
                (lambda ()
-                 (channel-put ch (call-with-values go list)))))
-            (apply values (channel-get ch)))))))
+                 ;; If the dialog can't be shown, the calling thread needs to know
+                 (channel-put ch
+                              (with-handlers ([exn:fail? values])
+                                (call-with-values go list))))))
+            (define result (channel-get ch))
+            (if (exn? result)
+                (raise result)
+                (apply values result)))))))
 
 (define (create-message-box/custom who title message
                                    button1 button2 button3
@@ -301,7 +307,7 @@
 (define do-message-box
   (lambda (who title message parent style check? check-message dialog-mixin)
     (check-label-string who title)
-    (check-string/false who message)
+    (check-string who message)
     (when check?
       (check-label-string who check-message))
     (check-top-level-parent/false who parent)

@@ -392,7 +392,13 @@
                        (list-ref chcs n))]
      [get-item-plain-label (lambda (n)
                              (check-button 'get-item-plain-label n #f)
-                             (wx:label->plain-label (list-ref chcs n)))]
+                             (define label (list-ref chcs n))
+                             (unless (string? label)
+                               (raise-arguments-error (who->name '(method radio-box% get-item-plain-label))
+                                                      "the button's label is not a string"
+                                                      "index" n
+                                                      "label" label))
+                             (wx:label->plain-label label))]
 
      [get-selection (entry-point (lambda () (let ([v (send wx get-selection)])
                                               (if (equal? v -1)
@@ -622,7 +628,7 @@
                             (send this -delete-list-item n)
                             (send wx delete n)))]
      [-append-list-string (lambda (i)
-                            (set! content (append content (list i))))]
+                            (set! content (append content (list (string->immutable-string i)))))]
      [-set-list-string (lambda (i s)
                          (set! content (let loop ([content content][i i])
                                          (if (zero? i)
