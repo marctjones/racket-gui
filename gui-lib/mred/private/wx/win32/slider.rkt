@@ -46,7 +46,10 @@
   (define vertical? (or (memq 'vertical style)
                         (memq 'upward style)))
   (define up? (memq 'upward style))
-  (define upward-hi (and up? hi))
+  ;; An upward slider has its largest value at position `lo`, because
+  ;; positions grow downward
+  (define lo+hi (+ lo hi))
+  (define (value<->position v) (if up? (- lo+hi v) v))
 
   (define panel-hwnd
     (if (memq 'plain style)
@@ -130,7 +133,7 @@
 
   (SendMessageW slider-hwnd TBM_SETRANGEMIN 1 lo)
   (SendMessageW slider-hwnd TBM_SETRANGEMAX 1 hi)
-  (set-value (if up? (- hi val) val))
+  (set-value val)
 
   (define/override (set-size x y w h)
     (super set-size x y w h)
@@ -160,7 +163,7 @@
                                               [time-stamp (current-milliseconds)])))))
 
   (define/public (set-value val)
-    (SendMessageW slider-hwnd TBM_SETPOS 1 val)
+    (SendMessageW slider-hwnd TBM_SETPOS 1 (value<->position val))
     (when value-hwnd
       (set-text val)))
   
@@ -168,7 +171,4 @@
     (SetWindowTextW value-hwnd (format "~s" val)))
     
   (define/public (get-value)
-    (define v (SendMessageW slider-hwnd TBM_GETPOS 0 0))
-    (if up?
-        (- upward-hi v)
-        v)))
+    (value<->position (SendMessageW slider-hwnd TBM_GETPOS 0 0))))
