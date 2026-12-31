@@ -73,8 +73,7 @@
     (define/override (notify)
       (stop)
       (when admin
-        (send admin clear-update-cursor-timer)
-        (send (send admin get-canvas) update-cursor-now)))
+        (send admin update-cursor-now)))
 
     (define/public (cancel)
       (set! admin #f))))
@@ -457,12 +456,13 @@
                                         [canvas this]
                                         [event event])))))))))
 
-  (define/private (update-cursor-now)
-    (when media
-      (let ([e (new mouse-event% [type 'motion])])
+  (define/public (update-cursor-now)
+    (when (and media
+               (not (send media get-printing)))
+      (let ([e (new mouse-event% [event-type 'motion])])
         (send e set-x last-x)
         (send e set-y last-y)
-        (send e set-timestamp 0)
+        (send e set-time-stamp 0)
 
         (using-admin
          (when media
@@ -1334,8 +1334,15 @@
     (all-in-chain (lambda (a) (send a do-update-cursor))))
 
   (define/public (do-update-cursor)
-    (when (not update-cursor-timer)
-      (set! update-cursor-timer (new update-cursor-timer% [admin this]))))
+    (when (and canvas (not update-cursor-timer))
+      (set! update-cursor-timer (parameterize ([current-eventspace (send canvas get-eventspace)])
+                                  (new update-cursor-timer% [admin this])))
+      (send update-cursor-timer start 0 #t)))
+
+  (define/public (update-cursor-now)
+    (set! update-cursor-timer #f)
+    (when canvas
+      (send canvas update-cursor-now)))
 
   (def/override (popup-menu [popup-menu% m] [real? x] [real? y])
     (and canvas
