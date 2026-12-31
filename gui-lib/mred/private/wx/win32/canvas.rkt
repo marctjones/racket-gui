@@ -504,6 +504,10 @@
          (void)))
 
      (define/public (on-scroll e) (void))
+     ;; `nMax` includes the last page
+     (define/private (max-scroll-pos i)
+       (max 0 (+ (- (SCROLLINFO-nMax i) (SCROLLINFO-nPage i)) 1)))
+
      (define/private (on-scroll-change dir param)
        (let ([i (GetScrollInfo canvas-hwnd dir)])
          (let* ([part (LOWORD param)]
@@ -513,11 +517,11 @@
                  (cond
                    [forced-pos forced-pos]
                    [(= part SB_TOP) 0]
-                   [(= part SB_BOTTOM) (SCROLLINFO-nMax i)]
+                   [(= part SB_BOTTOM) (max-scroll-pos i)]
                    [(= part SB_LINEUP) (max 0 (sub1 (SCROLLINFO-nPos i)))]
-                   [(= part SB_LINEDOWN) (min (SCROLLINFO-nMax i) (add1 (SCROLLINFO-nPos i)))]
+                   [(= part SB_LINEDOWN) (min (max-scroll-pos i) (add1 (SCROLLINFO-nPos i)))]
                    [(= part SB_PAGEUP) (max 0 (- (SCROLLINFO-nPos i) (SCROLLINFO-nPage i)))]
-                   [(= part SB_PAGEDOWN) (min (SCROLLINFO-nMax i) (+ (SCROLLINFO-nPos i) (SCROLLINFO-nPage i)))]
+                   [(= part SB_PAGEDOWN) (min (max-scroll-pos i) (+ (SCROLLINFO-nPos i) (SCROLLINFO-nPage i)))]
                    [(= part SB_THUMBTRACK) (SCROLLINFO-nTrackPos i)]
                    [else (SCROLLINFO-nPos i)])])
            (unless (and (= new-pos (SCROLLINFO-nPos i))
