@@ -356,25 +356,30 @@
     (select i #t #f))
 
   (define/public (delete i)
+    ;; The table remembers the numbers of the selected rows
+    (define selections
+      (for/list ([s (in-list (get-selections))]
+                 #:unless (= s i))
+        (if (> s i) (sub1 s) s)))
     (atomically
      (set! count (sub1 count))
      (set! itemss (for/list ([items (in-list itemss)])
                     (remove-nth items i)))
      (set! data (remove-nth data i)))
-    (reset))
+    (reset selections))
   (define/public (clear)
     (atomically
      (set! count 0)
      (set! itemss (for/list ([items (in-list itemss)])
                     null))
      (set! data null))
-    (reset))
+    (reset null))
   (define/public (set choices . more-choices)
     (atomically
      (set! itemss (cons choices more-choices))
      (set! data (map (lambda (x) (box #f)) choices))
      (set! count (length choices)))
-    (reset))
+    (reset null))
 
   (public [append* append])
   (define (append* s [v #f])
@@ -386,9 +391,16 @@
      (set! data (append data (list (box v)))))
     (reset))
 
-  (define/public (reset)
-    (tellv content-cocoa noteNumberOfRowsChanged)
-    (tellv content-cocoa reloadData))
+  ;; With a list of row numbers, makes them the selected ones
+  (define/public (reset [selections #f])
+    (parameterize ([during-selection-set? #t])
+      (tellv content-cocoa noteNumberOfRowsChanged)
+      (tellv content-cocoa reloadData)
+      (when selections
+        (tellv content-cocoa deselectAll: #f)))
+    (when selections
+      (for ([i (in-list selections)])
+        (select i #t #t))))
 
   (define/override (maybe-register-as-child parent on?)
     (register-as-child parent on?)))
