@@ -504,7 +504,7 @@ has been moved out).
     [else
      (define bm1 (if (is-a? i1 image-snip%)
                      (send i1 get-bitmap)
-                     i2))
+                     i1))
      (define bm2 (if (is-a? i2 image-snip%)
                      (send i2 get-bitmap)
                      i2))
