@@ -238,14 +238,22 @@
                                     (send edit position-line sel-start)))
                            (sub1 sel-start)
                            sel-start)])
-                  (let ([s (send edit get-text
-                                 sel-start (add1 sel-start))])
-                    (send* edit
-                      (begin-edit-sequence)
-                      (delete sel-start (add1 sel-start))
-                      (insert s (- sel-start 1))
-                      (set-position (add1 sel-start))
-                      (end-edit-sequence)))))))]
+                  (cond
+                    [(= sel-start 0)
+                     ;; there is only one character before the caret
+                     (bell)]
+                    [else
+                     ;; keep an image or another snip that isn't text
+                     (define snip (send edit find-snip sel-start 'after))
+                     (define s (if (is-a? snip string-snip%)
+                                   (send edit get-text sel-start (add1 sel-start))
+                                   (send snip copy)))
+                     (send* edit
+                       (begin-edit-sequence)
+                       (delete sel-start (add1 sel-start))
+                       (insert s (- sel-start 1))
+                       (set-position (add1 sel-start))
+                       (end-edit-sequence))])))))]
          
          [transpose-words
           (λ (edit event)
