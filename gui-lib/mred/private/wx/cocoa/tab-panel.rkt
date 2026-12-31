@@ -293,7 +293,7 @@
              (if on? NSDefaultControlTint NSClearControlTint))
       (when control-cocoa
         (unless use-mm?
-          (tellv control-cocoa seteEnabled: #:type _BOOL on?)))
+          (tellv control-cocoa setEnabled: #:type _BOOL on?)))
       (when (version-26.0-or-later?)
         (when (eq? cocoa tabv-cocoa)
           (let ([subviews (tell cocoa subviews)])

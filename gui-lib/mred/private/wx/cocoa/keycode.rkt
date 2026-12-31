@@ -140,8 +140,8 @@
      'clear NSClearDisplayFunctionKey
      'menu NSMenuFunctionKey
      'pause NSPauseFunctionKey
-     'prior NSPrevFunctionKey
-     'next NSNextFunctionKey
+     'prior NSPageUpFunctionKey
+     'next NSPageDownFunctionKey
      'end NSEndFunctionKey
      'home NSHomeFunctionKey
      'left NSLeftArrowFunctionKey
