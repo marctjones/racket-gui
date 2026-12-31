@@ -688,9 +688,14 @@
            (and (andmap values ws)
                 (remove-duplicates
                  (map
-                  (λ (x) (apply + x))
+                  (λ (x) (apply + (border-and-spacing (length ws)) x))
                   (candidate-sizes ws))))]
           [else #f]))
+
+      ;; the space that `n` children cannot use, along the panel's orientation
+      (define/private (border-and-spacing n)
+        (+ (* 2 (border))
+           (* (spacing) (max 0 (- n 1)))))
       
       (define/public (get-discrete-heights)
         (cond
@@ -702,12 +707,12 @@
            (and (andmap values hs)
                 (remove-duplicates
                  (map
-                  (λ (x) (apply + x))
+                  (λ (x) (apply + (border-and-spacing (length hs)) x))
                   (candidate-sizes hs))))]))
       
       (define/override (container-size infos)
         (define the-spacing (spacing))
-        (define the-border (spacing))
+        (define the-border (border))
         (define-values (total-min-w total-min-h)
           (for/fold ([w 0] [h 0])
             ([info (in-list infos)]
@@ -748,12 +753,15 @@
                      (list (list-ref info 0)))
                  (or (discrete-get-heights c)
                      (list (list-ref info 1)))))))
+        (define available-size
+          (- (if horizontal? w h)
+             (border-and-spacing (length children))))
         (define fitting-sizes
-          (for/or ([sizes (in-list all-sizess)])
-            (and (<= (apply + sizes) 
-                     (- (if horizontal? w h)
-                        (* 2 the-border)))
-                 sizes)))
+          (or (for/or ([sizes (in-list all-sizess)])
+                (and (<= (apply + sizes) available-size)
+                     sizes))
+              ;; nothing fits; the last ones are the smallest
+              (last all-sizess)))
         (define fixed-size (apply + fitting-sizes))
         (define number-stretchable
           (for/sum ([info (in-list infos)]
@@ -765,29 +773,20 @@
                          (list-ref info 3)))
                 1
                 0)))
+        (define extra-size (max 0 (- available-size fixed-size)))
         (define initial-position
           (+ the-border
              (if (zero? number-stretchable)
-                 (if horizontal?
-                     (case halign
-                       [(right) (- w fixed-size)]
-                       [(center) (round (/ (- w fixed-size) 2))]
-                       [(left) 0])
-                     (case valign
-                       [(bottom) (- h fixed-size)]
-                       [(center) (round (/ (- h fixed-size) 2))]
-                       [(top) 0]))
+                 (case (if horizontal? halign valign)
+                   [(right bottom) extra-size]
+                   [(center) (round (/ extra-size 2))]
+                   [(left top) 0])
                  0)))
         (define-values (stretchable-size stretchable-leftover)
           (if (zero? number-stretchable)
               (values 0 0)
-              (let ([total 
-                     (- (if horizontal?
-                            w
-                            h)
-                        fixed-size)])
-                (values (quotient total number-stretchable)
-                        (modulo total number-stretchable)))))
+              (values (quotient extra-size number-stretchable)
+                      (modulo extra-size number-stretchable))))
         (define (take-one) 
           (cond
             [(zero? stretchable-leftover)
@@ -835,6 +834,7 @@
              (cons this-one (loop (cdr infos)
                                   (cdr children)
                                   (+ spot
+                                     the-spacing
                                      (if horizontal? 
                                          (list-ref this-one 2)
                                          (list-ref this-one 3)))))])))
