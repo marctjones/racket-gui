@@ -117,4 +117,12 @@
      (set! ignore-clicked? #f)))
 
   (define/public (delete i)
-    (gtk_combo_box_remove_text gtk i)))
+    (atomically
+     (set! ignore-clicked? #t)
+     (gtk_combo_box_remove_text gtk i)
+     (set! count (sub1 count))
+     ;; GTK selects nothing after the selected item is removed
+     (when (and (positive? count)
+                (= -1 (gtk_combo_box_get_active gtk)))
+       (gtk_combo_box_set_active gtk (min i (sub1 count))))
+     (set! ignore-clicked? #f))))
