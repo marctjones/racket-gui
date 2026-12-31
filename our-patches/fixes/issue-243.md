@@ -12,7 +12,7 @@ At the end of the file it is inserted as a newline, like any other lone carriage
 
 ## Tests, before and after
 
-`gui-test/tests/gracket/text-last-return.rkt`, new: without the patch, the text lacks its last line end. All checks pass with it, on Linux (x86_64) and Windows (x86_64). The macOS run is still to come.
+`gui-test/tests/gracket/text-last-return.rkt`, new: without the patch, the text lacks its last line end. All checks pass with it, on Linux (x86_64), macOS (ARM64) and Windows (x86_64).
 
 Racket's own editor tests (`wxme`, `undo`, `pasteboard`) pass with and without all patches.
 

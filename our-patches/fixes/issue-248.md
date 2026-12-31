@@ -12,7 +12,7 @@ Issue marctjones/racket#248. Branch `patch/248-list-and-message-box`, one commit
 
 ## Tests, before and after
 
-`gui-test/tests/gracket/list-and-message-box.rkt`, new: without the patch, 8 checks fail, among them a caller that waits forever. All checks pass with it, on Linux (x86_64) and Windows (x86_64). The macOS run is still to come.
+`gui-test/tests/gracket/list-and-message-box.rkt`, new: without the patch, 8 checks fail, among them a caller that waits forever. All checks pass with it, on Linux (x86_64), macOS (ARM64) and Windows (x86_64).
 
 Racket's own editor tests (`wxme`, `undo`, `pasteboard`) pass with and without all patches.
 

@@ -12,7 +12,7 @@ The timer is started, in the event thread of the canvas, and the names are right
 
 ## Tests, before and after
 
-`gui-test/tests/gracket/editor-cursor.rkt`, new: without the patch, the canvas doesn't ask for the new cursor. All checks pass with it, on Linux (x86_64) and Windows (x86_64). The macOS run is still to come.
+`gui-test/tests/gracket/editor-cursor.rkt`, new: without the patch, the canvas doesn't ask for the new cursor. All checks pass with it, on Linux (x86_64), macOS (ARM64) and Windows (x86_64).
 
 Racket's own editor tests (`wxme`, `undo`, `pasteboard`) pass with and without all patches.
 

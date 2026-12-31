@@ -12,7 +12,7 @@ Only `#t` counts as written. A class that writes nothing in `write-header` leave
 
 ## Tests, before and after
 
-`gui-test/tests/gracket/snip-class-header.rkt`, new: without the patch, the method is never called. All checks pass with it, on Linux (x86_64) and Windows (x86_64). The macOS run is still to come.
+`gui-test/tests/gracket/snip-class-header.rkt`, new: without the patch, the method is never called. All checks pass with it, on Linux (x86_64), macOS (ARM64) and Windows (x86_64).
 
 Racket's own editor tests (`wxme`, `undo`, `pasteboard`) pass with and without all patches.
 
@@ -25,7 +25,7 @@ Saving 5000 items takes the same time.
 - **Always write an entry for each class.** Simpler, but every saved file would change, also for classes without a header.
 - **Change the start value to `#f`.** The value comes from snip-lib, another package, so a program with a different version of it would still have the fault.
 
-**Tradeoff:** files of a class that does write a header now contain it. An older Racket reads them, because reading always worked. Files without headers stay the same, byte for byte.
+**Tradeoff:** `write-header` is now called once for every class with snips in the file, so a class whose method has a mistake shows it for the first time. Files of a class that does write a header now contain it. An older Racket reads them, because reading always worked. Files without headers stay the same, byte for byte.
 
 ## Not tested
 

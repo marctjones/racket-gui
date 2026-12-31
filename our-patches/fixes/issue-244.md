@@ -12,7 +12,7 @@ The flag is cleared when the snip becomes the last one, unless the line break is
 
 ## Tests, before and after
 
-`gui-test/tests/gracket/text-last-line.rkt`, new: without the patch, `last-paragraph` is 1 in place of 0. All checks pass with it, on Linux (x86_64) and Windows (x86_64). The macOS run is still to come.
+`gui-test/tests/gracket/text-last-line.rkt`, new: without the patch, `last-paragraph` is 1 in place of 0. All checks pass with it, on Linux (x86_64), macOS (ARM64) and Windows (x86_64).
 
 Racket's own editor tests (`wxme`, `undo`, `pasteboard`) pass with and without all patches.
 

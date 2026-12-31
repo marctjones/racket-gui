@@ -12,7 +12,7 @@ It is computed from the argument.
 
 ## Tests, before and after
 
-`gui-test/tests/gracket/message-auto-resize.rkt`, new: without the patch, the setting stays on. All checks pass with it, on Linux (x86_64) and Windows (x86_64). The macOS run is still to come.
+`gui-test/tests/gracket/message-auto-resize.rkt`, new: without the patch, the setting stays on. All checks pass with it, on Linux (x86_64), macOS (ARM64) and Windows (x86_64).
 
 Racket's own editor tests (`wxme`, `undo`, `pasteboard`) pass with and without all patches.
 

@@ -12,7 +12,7 @@ Pasted snips are inserted in front of the snip that was first before.
 
 ## Tests, before and after
 
-`gui-test/tests/gracket/pasteboard-paste.rkt`, new: without the patch, the order, selection and position are wrong. All checks pass with it, on Linux (x86_64) and Windows (x86_64). The macOS run is still to come.
+`gui-test/tests/gracket/pasteboard-paste.rkt`, new: without the patch, the order, selection and position are wrong. All checks pass with it, on Linux (x86_64), macOS (ARM64) and Windows (x86_64).
 
 Racket's own editor tests (`wxme`, `undo`, `pasteboard`) pass with and without all patches.
 

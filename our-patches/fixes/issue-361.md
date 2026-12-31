@@ -12,7 +12,7 @@ A failed write counts as the end of the program: the answer is "no mistakes". A 
 
 ## Tests, before and after
 
-`gui-test/tests/gracket/aspell-exit.rkt`, new: without the patch, 10 checks fail, among them an editor that waits forever. All checks pass with it, on Linux (x86_64). The macOS run is still to come.
+`gui-test/tests/gracket/aspell-exit.rkt`, new: without the patch, 10 checks fail, among them an editor that waits forever. All checks pass with it, on Linux (x86_64). The macOS run with the corrected test is still to come.
 
 Racket's own editor tests (`wxme`, `undo`, `pasteboard`) pass with and without all patches.
 

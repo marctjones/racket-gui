@@ -12,7 +12,7 @@ Issue marctjones/racket#239. Branch `patch/239-locked-resize`, one commit from 4
 
 ## Tests, before and after
 
-`gui-test/tests/gracket/pasteboard-locked.rkt`, new: without the patch, the locked snip changes its size, and redo does nothing. All checks pass with it, on Linux (x86_64) and Windows (x86_64). The macOS run is still to come.
+`gui-test/tests/gracket/pasteboard-locked.rkt`, new: without the patch, the locked snip changes its size, and redo does nothing. All checks pass with it, on Linux (x86_64), macOS (ARM64) and Windows (x86_64).
 
 Racket's own editor tests (`wxme`, `undo`, `pasteboard`) pass with and without all patches.
 

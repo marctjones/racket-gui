@@ -1,6 +1,6 @@
 # 250: Slips in rarely used paths of the editors
 
-Issue marctjones/racket#250. Branch `patch/250-editor-slips`, one commit from 4ea6688. Files: `gui-lib/mred/private/snipfile.rkt`, `gui-lib/mred/private/wxme/editor-canvas.rkt`, `gui-lib/mred/private/wxme/mline.rkt`, `gui-lib/mred/private/wxme/pasteboard.rkt`, `gui-lib/mred/private/wxme/text.rkt`.
+Issue marctjones/racket#250. Branch `patch/250-editor-slips`, one commit from 4ea6688. Files: `gui-lib/mred/private/wxme/editor-canvas.rkt`, `gui-lib/mred/private/wxme/mline.rkt`, `gui-lib/mred/private/wxme/pasteboard.rkt`, `gui-lib/mred/private/wxme/text.rkt`.
 
 ## Problem
 
@@ -12,7 +12,7 @@ Each is corrected. The other points of the issue are still open.
 
 ## Tests, before and after
 
-`gui-test/tests/gracket/editor-slips.rkt`, new: without the patch, 5 checks fail. All checks pass with it, on Linux (x86_64) and Windows (x86_64). The macOS run is still to come.
+`gui-test/tests/gracket/editor-slips.rkt`, new: without the patch, 5 checks fail. All checks pass with it, on Linux (x86_64), macOS (ARM64) and Windows (x86_64).
 
 Racket's own editor tests (`wxme`, `undo`, `pasteboard`) pass with and without all patches.
 

@@ -12,7 +12,7 @@ Both compute the values that `on-event` already uses.
 
 ## Tests, before and after
 
-`gui-test/tests/gracket/pasteboard-coordinates.rkt`, new: without the patch, a snip that records its arguments shows the wrong numbers. All checks pass with it, on Linux (x86_64) and Windows (x86_64). The macOS run is still to come.
+`gui-test/tests/gracket/pasteboard-coordinates.rkt`, new: without the patch, a snip that records its arguments shows the wrong numbers. All checks pass with it, on Linux (x86_64), macOS (ARM64) and Windows (x86_64).
 
 Racket's own editor tests (`wxme`, `undo`, `pasteboard`) pass with and without all patches.
 

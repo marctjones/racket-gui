@@ -12,7 +12,7 @@ Both sides are folded one character at a time with `char-foldcase`. Positions ar
 
 ## Tests, before and after
 
-`gui-test/tests/gracket/find-string-case.rkt`, new: without the patch, the Greek word isn't found, and positions past the end raise an exception. All checks pass with it, on Linux (x86_64) and Windows (x86_64). The macOS run is still to come.
+`gui-test/tests/gracket/find-string-case.rkt`, new: without the patch, the Greek word isn't found, and positions past the end raise an exception. All checks pass with it, on Linux (x86_64), macOS (ARM64) and Windows (x86_64).
 
 Racket's own editor tests (`wxme`, `undo`, `pasteboard`) pass with and without all patches.
 
@@ -24,7 +24,7 @@ A search of 780,000 characters takes the same time, with and without case.
 
 - **Fold the whole word with `string-foldcase`.** It turns "ß" into "ss", which is longer, so positions in the text would no longer fit.
 
-**Tradeoff:** "ß" still doesn't match "ss". That was so before.
+**Tradeoff:** searching for "i" without case no longer finds "İ", the Turkish capital with a dot. "ß" still doesn't match "ss", as before.
 
 ## Not tested
 

@@ -38,10 +38,28 @@ Nothing here is sent to Racket's developers unless Marc says so.
 | `patch/287-button-label` | One commit: Linux: a button with an image shows "&" and hides "_" ([write-up](fixes/issue-287.md)) |
 | `patch/288-x-selection-self` | One commit: Linux: a program can't read back its own X selection ([write-up](fixes/issue-288.md)) |
 | `patch/289-scroll-range` | One commit: Linux: the scroll position can be past the end of a new range ([write-up](fixes/issue-289.md)) |
+| `patch/291-alt-in-mouse-events` | One commit: Linux: Alt is Alt in mouse events and Meta in key events ([write-up](fixes/issue-291.md)) |
 | `patch/292-side-buttons` | One commit: Linux: the side buttons of a mouse act as the middle button ([write-up](fixes/issue-292.md)) |
 | `patch/293-fractional-font-size` | One commit: Linux: a system font with a fractional size is ignored ([write-up](fixes/issue-293.md)) |
+| `patch/297-upward-slider` | One commit: Windows: an upward slider has the wrong value ([write-up](fixes/issue-297.md)) |
+| `patch/298-scroll-thumb` | One commit: Windows: releasing a scrollbar past 32,767 jumps ([write-up](fixes/issue-298.md)) |
+| `patch/299-scroll-limit` | One commit: Windows: scroll events past the end of the range ([write-up](fixes/issue-299.md)) |
+| `patch/300-label-lines` | One commit: Windows: a label with several lines is too high ([write-up](fixes/issue-300.md)) |
+| `patch/301-center-horizontal` | One commit: Windows and macOS: `center` with `'horizontal` also moves a window vertically ([write-up](fixes/issue-301.md)) |
+| `patch/302-center-second-monitor` | One commit: Windows: a dialog appears on the main monitor, not over its parent ([write-up](fixes/issue-302.md)) |
+| `patch/303-list-box-changes` | One commit: Windows: three changes of a list box go wrong ([write-up](fixes/issue-303.md)) |
+| `patch/304-fraction-wheel` | One commit: Windows: small upward turns of the wheel count as downward ([write-up](fixes/issue-304.md)) |
+| `patch/305-print-copies` | One commit: Windows: one copy is printed, whatever number was chosen ([write-up](fixes/issue-305.md)) |
 | `patch/306-windows-file-dialog` | One commit: Windows: a long suggested name is written past a buffer ([write-up](fixes/issue-306.md)) |
+| `patch/307-windows-modifiers` | One commit: Windows: mouse events never report Alt or Caps Lock ([write-up](fixes/issue-307.md)) |
+| `patch/308-dialog-scale` | One commit: Windows: a dialog ignores the display's scale at first ([write-up](fixes/issue-308.md)) |
+| `patch/309-x-selection-clipboard` | One commit: the X selection is a second clipboard on Windows and macOS ([write-up](fixes/issue-309.md)) |
 | `patch/310-windows-clipboard` | One commit: Windows: an image on the clipboard with a wrong size is read past its end ([write-up](fixes/issue-310.md)) |
+| `patch/311-rename-menu` | One commit: macOS: renaming a menu renames the first one ([write-up](fixes/issue-311.md)) |
+| `patch/312-bitmap-memory` | One commit: macOS: bitmaps in labels and from the clipboard stay in memory ([write-up](fixes/issue-312.md)) |
+| `patch/313-list-box-selection` | One commit: macOS: deleting an item from a list box selects another one ([write-up](fixes/issue-313.md)) |
+| `patch/314-second-display` | One commit: macOS: positions are wrong while the active window is on another display ([write-up](fixes/issue-314.md)) |
+| `patch/316-macos-slips` | One commit: macOS: several smaller faults ([write-up](fixes/issue-316.md)) |
 | `patch/329-autoload-watcher` | One commit: a file that can't be watched stops all loads and saves ([write-up](fixes/issue-329.md)) |
 | `patch/330-autosave-toc` | One commit: autosave stops when its table of contents is damaged ([write-up](fixes/issue-330.md)) |
 | `patch/331-recovered-name` | One commit: the old file gets a wrong name when an autosave is recovered ([write-up](fixes/issue-331.md)) |
@@ -63,9 +81,9 @@ Nothing here is sent to Racket's developers unless Marc says so.
 | `patch/351-unflushed-output` | One commit: output without a flush appears at 2,000 characters a second ([write-up](fixes/issue-351.md)) |
 | `patch/352-ports-search-overview` | One commit: details of text ports, search, overview and single panels ([write-up](fixes/issue-352.md)) |
 | `patch/360-test-keystroke` | One commit: test:keystroke never sets shift, and picture buttons break button-push ([write-up](fixes/issue-360.md)) |
+| `patch/361-aspell-exit` | One commit: the editor freezes when the spell checker ends ([write-up](fixes/issue-361.md)) |
 | `patch/362-indent-guides-speed` | One commit: indent guides make every key press slower in a long file ([write-up](fixes/issue-362.md)) |
 | `patch/363-inline-overview-memory` | One commit: the inline overview takes memory while it is off ([write-up](fixes/issue-363.md)) |
-| `patch/361-aspell-exit` | One commit: the editor freezes when the spell checker ends ([write-up](fixes/issue-361.md)) |
 | `patch/364-splash-exception` | One commit: start-splash hangs after an exception ([write-up](fixes/issue-364.md)) |
 | `patch/365-dialogs-menus-preferences` | One commit: details of dialogs, menus and preferences ([write-up](fixes/issue-365.md)) |
 | `patch/366-delegate-first-line-search` | One commit: details of the overview, first line, ASCII art and search ([write-up](fixes/issue-366.md)) |
