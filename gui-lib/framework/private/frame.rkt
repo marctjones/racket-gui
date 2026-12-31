@@ -1464,6 +1464,14 @@
           [else
            #f])))
 
+    (define/override (make-visible filename
+                                   #:start-pos [start-pos #f]
+                                   #:end-pos [end-pos start-pos])
+      (super make-visible filename #:start-pos start-pos #:end-pos end-pos)
+      (define ed (get-editor))
+      (when (and start-pos (is-a? ed text%))
+        (send ed set-position start-pos (or end-pos start-pos))))
+
     (define/override (get-all-open-files)
       (with-handlers ((exn:fail? (λ (x) '())))
         (list (normalize-path (get-filename)))))

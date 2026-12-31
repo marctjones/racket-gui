@@ -42,7 +42,7 @@
 
 (define (find-handler name handlers)
   (let/ec exit
-    (let ([extension (if (string? name) (or (filename-extension name) "") "")])
+    (let ([extension (bytes->string/utf-8 (or (filename-extension name) #"") #\?)])
       (for ([handler handlers])
         (let ([ext (handler-extension handler)])
           (when (or (and (procedure? ext) (ext name))
@@ -109,7 +109,12 @@
                                   (find-format-handler filename))])
                 (when (path? filename)
                   (add-to-recent filename))
-                (if (and (path? filename) handler) (handler filename) (make-default)))]))
+                (define frame
+                  (if (and (path? filename) handler) (handler filename) (make-default)))
+                (when (and start-pos (is-a? frame frame:basic<%>))
+                  (send frame make-visible filename
+                        #:start-pos start-pos #:end-pos end-pos))
+                frame)]))
          (make-default))))))
 
 ;; type recent-list-item = (list/p string? number? number?)
@@ -243,7 +248,12 @@
          [end (caddr recent-list-item)])
     (cond
       [(file-exists? filename)
-       (edit-file filename)]
+       (cond
+         [(or (and (= start 0) (= end 0)) ; no position was saved
+              (send (group:get-the-frame-group) locate-file filename))
+          (edit-file filename)]
+         [else
+          (edit-file filename #:start-pos start #:end-pos end)])]
       [else
        (preferences:set 'framework:recently-opened-files/pos
                         (remove* (list recent-list-item)
