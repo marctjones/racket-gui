@@ -556,7 +556,7 @@
 			    (min (- (unbox sh) (unbox h))
 				 (+ (quotient (- (unbox wh) (unbox h)) 2) 
 				    (unbox wy))))
-		       (get-x)))
+		       (get-y)))
                   (->screen (unbox w))
                   (->screen (unbox h))
                   #t)))
