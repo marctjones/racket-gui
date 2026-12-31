@@ -72,12 +72,17 @@
   (on-splash-eventspace/proc (λ () e ...)))
 
 (define (on-splash-eventspace/ret/proc t)
+  ;; the channel gets a thunk that returns the result
+  ;; or raises the exception in the calling thread
   (define c (make-channel))
   (parameterize ([current-eventspace splash-eventspace])
     (queue-callback
      (λ ()
-       (channel-put c (t)))))
-  (channel-get c))
+       (channel-put c
+                    (with-handlers ([(λ (x) #t) (λ (x) (λ () (raise x)))])
+                      (define result (t))
+                      (λ () result))))))
+  ((channel-get c)))
 
 (define-syntax (on-splash-eventspace/ret stx)
   (syntax-case stx ()
