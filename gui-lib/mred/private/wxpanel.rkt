@@ -421,15 +421,15 @@
                     (if w-stretch?
                         m
                         (case h-align
-                          [(center) (quotient (- w cw) 2)]
-                          [(right) (- w cw)]
-                          [else 0]))
+                          [(center) (+ m (quotient (- w cw) 2))]
+                          [(right) (+ m (- w cw))]
+                          [else m]))
                     (if h-stretch?
                         m
                         (case v-align
-                          [(center) (quotient (- h ch) 2)]
-                          [(bottom) (- h ch)]
-                          [else 0]))
+                          [(center) (+ m (quotient (- h ch) 2))]
+                          [(bottom) (+ m (- h ch))]
+                          [else m]))
                     (if w-stretch?
                         w
                         cw)
@@ -757,9 +757,10 @@
                                                  border
                                                  (inexact->exact
                                                   (round
-                                                   (child-minor-position 
-                                                    (minor-dim width height) 
-                                                    (child-minor-size curr-info)))))]
+                                                   (+ border
+                                                      (child-minor-position
+                                                       (- (minor-dim width height) (* 2 border))
+                                                       (child-minor-size curr-info))))))]
                                  [minor-size (if (child-minor-stretch
                                                   curr-info)
                                                  (- (minor-dim width height)
