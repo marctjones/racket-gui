@@ -769,10 +769,13 @@
         (add-m "toggle-overwrite (when enabled in prefs)" toggle-overwrite)
         
         (add "exit" (λ (edit event)
-                      (let ([frame (send edit get-frame)])
+                      (let* ([canvas (and (is-a? edit editor<%>)
+                                          (or (send edit get-active-canvas)
+                                              (send edit get-canvas)))]
+                             [frame (and canvas (send canvas get-top-level-window))])
                         (if (and frame
                                  (is-a? frame frame:standard-menus<%>))
-                            (send frame file-menu:quit)
+                            (send frame file-menu:quit-callback #f #f)
                             (bell)))))
         
         (add "ring-bell" ring-bell)
@@ -850,7 +853,7 @@
         
         (map "c:x;r;a" "normalize-unicode-ascii-art-box")
         (map "c:x;r;w" "widen-unicode-ascii-art-box")
-        (map "c:x;r;v" "highten-unicode-ascii-art-box")
+        (map "c:x;r;v" "heighten-unicode-ascii-art-box")
         (map "c:x;r;c" "center-in-unicode-ascii-art-box")
         (map "c:x;r;o" "toggle-unicode-ascii-art-enlarge-mode")
         

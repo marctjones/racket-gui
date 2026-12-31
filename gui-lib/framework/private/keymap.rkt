@@ -420,7 +420,7 @@
               (format 
                (string-constant goto-line-invalid-number)
                num-str
-               (+ (send edit last-line) 1)))])))
+               (+ (send edit last-paragraph) 1)))])))
       #t)
 
     (let ([add-m (λ (name func)
@@ -471,9 +471,7 @@
           (add "search backward" 
                (send-frame (λ (f) (send f search 'backward))))
           (add "replace & search forward" 
-               (send-frame (λ (f) (send f replace&search 'forward))))
-          (add "replace & search backward" 
-               (send-frame (λ (f) (send f replace&search 'backward))))
+               (send-frame (λ (f) (send f search-replace))))
           (add "unhide search and toggle focus"
                (send-frame (λ (f) (send f unhide-search-and-toggle-focus))))
           (add "hide-search" 
