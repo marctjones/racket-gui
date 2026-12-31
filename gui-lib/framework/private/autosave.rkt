@@ -57,7 +57,8 @@
      'exclusive
      thunk
      (λ ()
-       ((autosave-lockfile-failure) autosave-toc-save-filename))))
+       (error 'autosave "unable to claim the lock file for ~a"
+              autosave-toc-save-filename))))
 
   ;; -> autosave-toc
   ;; assumes in the dynamic-extent of the thunk passed to with-autosave-filesystem-lock
@@ -65,18 +66,34 @@
     (define path (current-toc-path))
     (cond
       [(file-exists? path)
-       (call-with-input-file path read)]
+       ;; if the file was corrupted, start over, so that
+       ;; autosaving keeps working and repairs the file
+       (define content
+         (with-handlers ([exn:fail:read? (λ (x) #f)])
+           (call-with-input-file path read)))
+       (if (autosave-toc? content)
+           content
+           '())]
       [else '()]))
+
+  ;; any -> boolean
+  (define (autosave-toc? content)
+    (and (list? content)
+         (andmap (λ (i)
+                   (and (list? i)
+                        (= 2 (length i))
+                        (or (not (car i))
+                            (bytes? (car i)))
+                        (bytes? (cadr i))))
+                 content)))
 
   ;; autosave-toc -> void
   ;; assumes in the dynamic-extent of the thunk passed to with-autosave-filesystem-lock
   (define (put-autosave-toc-content toc-content)
-    (call-with-output-file (current-toc-path)
-      (λ (port)
+    (call-with-atomic-output-file (current-toc-path)
+      (λ (port tmp-path)
         (write toc-content port)
-        (newline port))
-      #:exists 'truncate
-      #:mode 'text))
+        (newline port))))
  
   (define-local-member-name add-object)
   (define autosave-timer%
@@ -85,19 +102,28 @@
       (define objects '())
       (define last-name-mapping '())
       (define/override (notify)
+        ;; start the timer again even if something goes wrong,
+        ;; so that the next autosave gets its chance
+        (dynamic-wind
+         void
+         (λ () (do-autosaves))
+         (λ () (start-again))))
+
+      (define/private (do-autosaves)
         (when (preferences:get 'framework:autosaving-on?)
           (define-values (new-objects new-name-mapping) (rebuild-object-list))
-          (define toc-path (current-toc-path))
           (set! objects new-objects)
           (unless (equal? last-name-mapping new-name-mapping)
             (define added (remove* last-name-mapping new-name-mapping))
             (define removed (remove* new-name-mapping last-name-mapping))
-            (set! last-name-mapping new-name-mapping)
             (with-autosave-filesystem-lock
                 (λ ()
                   (define old (get-autosave-toc-content))
                   (define new (remove-duplicates (append (remove* removed old) added)))
-                  (put-autosave-toc-content new)))))
+                  (put-autosave-toc-content new)))
+            (set! last-name-mapping new-name-mapping))))
+
+      (define/private (start-again)
         (cond
           [(null? objects) (hash-set! timers (current-eventspace) #f)]
           [else
@@ -146,9 +172,6 @@
       (let ([seconds (preferences:get 'framework:autosave-delay)])
         (start (* 1000 seconds) #t))))
 
-  (define (autosave-lockfile-failure path)
-    (message-box "" (format "Unable to claim lockfile ~a" path)))
-  
   (define timers (make-weak-hash))
   ;; when the autosave delay is changed then we
   ;; trigger an autosave right away and let the
@@ -181,14 +204,7 @@
            (with-handlers ([exn:fail? (λ (x) null)])
              (call-with-input-file toc-path read)))
          (define table
-           (if (and (list? raw-read-table)
-                    (andmap (λ (i)
-                              (and (list? i)
-                                   (= 2 (length i))
-                                   (or (not (car i))
-                                       (bytes? (car i)))
-                                   (bytes? (cadr i))))
-                            raw-read-table))
+           (if (autosave-toc? raw-read-table)
                (map (λ (ent) (list (if (bytes? (list-ref ent 0))
                                        (bytes->path (list-ref ent 0))
                                        #f)
