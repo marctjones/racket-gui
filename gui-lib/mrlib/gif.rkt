@@ -60,13 +60,13 @@
              filename
              (lambda (p)
                (let* ([gif (gif-start p w h 0 colormap)])
-                 (when delay
+                 (when loop?
                    (gif-add-loop-control gif 0))
                  (let* ([pixelss (split-bytes pixels (* w h) 0)]
                         [last-pixels (last pixelss)])
                    (for-each (lambda (pixels)
                                (when (or transparent delay)
-                                 (gif-add-control gif 'any #f (or delay 0) transparent))
+                                 (gif-add-control gif disposal #f (or delay 0) transparent))
                                (gif-add-image gif 0 0 w h #f #f pixels)
                                (when (and last-frame-delay (eq? pixels last-pixels))
                                  (gif-add-control gif disposal #f last-frame-delay transparent)
